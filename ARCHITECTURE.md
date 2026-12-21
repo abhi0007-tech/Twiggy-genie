@@ -7,12 +7,17 @@ provides the browser interface.
 ## Current implementation
 
 - `backend/main.py`: FastAPI application, development CORS, and `GET /health`.
-- `backend/tests/`: health contract and development CORS tests.
+- `backend/config.py`: typed configuration from environment variables and the
+  root `.env`, with optional secrets and local non-secret defaults.
+- `backend/tests/`: isolated settings, health contract, and development CORS tests.
 - `frontend/`: React with JavaScript, Vite, and Tailwind CSS through its Vite plugin.
 
 The frontend development server uses port 5173 and the backend uses port 8000.
 Only `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default
-for cross-origin GET requests. `CORS_ORIGINS` can override this list.
+for cross-origin GET requests. `FRONTEND_URL` changes the frontend origin;
+the existing `CORS_ORIGINS` override remains supported. Environment variables
+take precedence over the root `.env`. Loading configuration does not connect
+to databases, call an LLM, or enable MCP access checks.
 
 ## Reserved modules
 
