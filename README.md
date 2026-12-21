@@ -4,7 +4,7 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
-address and eval-token endpoints, authenticated MCP with `get_user_profile`, a
+address and eval-token endpoints, authenticated MCP with profile/search/menu tools, a
 minimal React frontend, the initial 13-table database schema and a validated
 catalogue importer, diet/allergen rules and restaurant search/menu services.
 Cart/order services and the agent remain unimplemented.
@@ -212,15 +212,17 @@ shared files. The previous development MCP token settings and local assignments
 were removed; other `.env` contents were preserved. No static token fallback or
 demo-profile tool is registered.
 
-The stateless Streamable HTTP server exposes one tool:
+The stateless Streamable HTTP server exposes three tools:
 
 | Tool | Input | Typed output |
 | --- | --- | --- |
 | `get_user_profile` | No arguments | `diet`, `allergens`, `default_budget` for the token's user |
+| `search_restaurants` | `{"filters": {}}`, with the search fields documented below | `data: SearchResponse`, or a typed `error` |
+| `get_menu` | `{"request": {"restaurant_id": "R001"}}`, optionally with an owned `address_id` inside `request` | `data: MenuResponse`, or a typed `error` |
 
-The tool reuses the REST profile reader and shared token-to-user resolver. Its
-output schema is published through MCP; profiles and address lists stay scoped
-to the authenticated user. A login user without a saved profile receives a
+The profile tool reuses the REST profile reader and shared token-to-user resolver.
+All tool input/output schemas are published through MCP; profiles and addresses
+stay scoped to the authenticated user. A login user without a saved profile receives a
 profile-not-found tool error. FastAPI manages the MCP session-manager lifespan;
 the endpoint is exactly `/mcp`, with no redirect or doubled path.
 
@@ -252,6 +254,52 @@ concurrently. Existing development-table counts/checksums and raw files,
 including eval intents, remained unchanged. `pip check`, the changed-file secret
 scan, diff whitespace checks and `npm.cmd run build` passed. Actual public
 hosting and external MCP Inspector are NOT VERIFIED.
+
+The two catalogue tools call the exact same `backend.services.catalogue`
+functions as REST, with the user resolved again from the bearer token in a
+closing database session. Their Pydantic inputs reuse `SearchFilters` and
+`MenuQuery`; the menu input adds the required restaurant ID. Read-only tool
+annotations and descriptions explain address selection, filters, safety statuses
+and availability. No user ID, profile or city override is accepted by these
+input models. Both tools preserve the service's sorting, limits and omission
+of descriptions.
+
+Catalogue tool responses use a typed envelope: `{"data": ...}` on success or
+`{"error": {"code": "CITY_MISMATCH", "message": "..."}}` on rejection. Rejections
+also set MCP `isError=true`. Service codes include `CITY_MISMATCH`,
+`PROFILE_REQUIRED`, `ADDRESS_REQUIRED`, `ADDRESS_NOT_FOUND` and
+`RESTAURANT_NOT_FOUND`. Invalid Pydantic arguments use `INVALID_ARGUMENTS`;
+unexpected failures use `INTERNAL_ERROR` without underlying exception details.
+The existing HTTP auth middleware still rejects missing/invalid bearer tokens.
+
+For `langchain-mcp-adapters`, create a `MultiServerMCPClient` connection using
+`transport="streamable_http"`, the `/mcp` URL and an `Authorization` bearer header.
+Use a separate connection configuration for each user's token. Inside an async
+function, this invocation preserves the typed result as a LangChain artifact:
+
+```python
+tools = {tool.name: tool for tool in await client.get_tools()}
+message = await tools["search_restaurants"].ainvoke({
+    "type": "tool_call", "id": "search-1", "name": "search_restaurants",
+    "args": {"filters": {"text": "biryani", "limit": 10}},
+})
+if message.status == "success":
+    result = message.artifact["structured_content"]["data"]
+```
+
+The adapter exposes catalogue rejections as `ToolMessage.status="error"`; their
+JSON text content preserves `error.code`. This step adds no LLM invocation or
+agent workflow.
+
+Verification for the catalogue MCP step: **463 backend tests passed** with
+`--run-neon -W error`, including 12 new schema/service/error/adapter cases. Both
+real-HTTP LangChain adapter tests also passed in a focused run. They list tools,
+call search and menus, compare successful data with REST, verify eggetarian/
+peanut and nonveg/egg profiles independently, overlap both users' requests, and
+check city/ownership/not-found/validation rejection codes. Existing development
+table counts/checksums and raw files were unchanged. `pip check`, changed-file
+secret scans and whitespace checks passed. Frontend build, public deployment
+and external MCP Inspector are NOT VERIFIED for this step.
 
 ## Diet and allergen rules
 
@@ -568,3 +616,4 @@ separate from local runtime verification.
 - 2026-12-21: Codex diagnosed the historical MCP 404, added fresh-server HTTP path/auth/Host/health regression checks and concurrent user-isolation tests, reran all backend tests and the frontend build, updated the Day 1 MCP result, and renamed the unchanged plan to docs/PLAN.md with updated references.
 - 2026-12-21: Codex generated pure diet/allergen guardrail functions, explicit allergy-word normalization, conservative unknown-allergen decisions, unit tests and read-only whole-catalogue checks. No database schema, API endpoints or LLM workflows were added in this step.
 - 2026-12-21: Codex generated address-scoped restaurant search and full-menu services/REST routes, reusable Haversine delivery-time calculations, optional opening-hours checks and rollback-isolated filter, ownership, availability and injected-restaurant tests. Existing guardrails were reused; no MCP tools, cart/order operations or schema changes were added.
+- 2026-12-22: Codex exposed the shared restaurant search/menu services as typed read-only MCP tools, added fixed structured rejection codes and assistant-facing descriptions, and generated real-HTTP LangChain adapter parity and user-isolation tests. No catalogue rule, database schema or agent workflow was duplicated or added.

@@ -178,7 +178,9 @@ class TestEvalAndMCP:
                 "jsonrpc": "2.0", "id": 2, "method": "tools/list",
             })
             assert listed.status_code == 200
-            assert [tool["name"] for tool in listed.json()["result"]["tools"]] == ["get_user_profile"]
+            assert {tool["name"] for tool in listed.json()["result"]["tools"]} == {
+                "get_user_profile", "search_restaurants", "get_menu",
+            }
             called = client.post("/mcp", headers=headers, json={
                 "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                 "params": {"name": "get_user_profile", "arguments": {}},
@@ -334,10 +336,11 @@ class TestEvalAndMCP:
                             async with ClientSession(read, write) as session:
                                 await session.initialize()
                                 tools = (await session.list_tools()).tools
-                                assert [tool.name for tool in tools] == ["get_user_profile"]
-                                assert tools[0].inputSchema.get("properties", {}) == {}
-                                assert tools[0].outputSchema is not None
-                                assert {"diet", "allergens", "default_budget"} <= set(tools[0].outputSchema["properties"])
+                                assert {tool.name for tool in tools} == {"get_user_profile", "search_restaurants", "get_menu"}
+                                profile_tool = next(tool for tool in tools if tool.name == "get_user_profile")
+                                assert profile_tool.inputSchema.get("properties", {}) == {}
+                                assert profile_tool.outputSchema is not None
+                                assert {"diet", "allergens", "default_budget"} <= set(profile_tool.outputSchema["properties"])
                                 result = await session.call_tool("get_user_profile")
                                 assert not result.isError
                                 assert result.structuredContent == expected

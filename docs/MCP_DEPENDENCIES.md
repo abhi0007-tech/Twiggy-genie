@@ -66,8 +66,8 @@ security settings and the SDK bearer-auth middleware. The verifier calls
 existing REST profile reader. Both seven-day eval JWTs and 30-minute login JWTs
 are accepted. No static-token fallback or demo-profile tool is registered.
 
-Only `get_user_profile` is exposed, with no user ID input and a Pydantic
-`ProfileRead` output schema. The client must supply an Authorization bearer
+At the eval/JWT integration step only `get_user_profile` was exposed, with no
+user ID input and a Pydantic `ProfileRead` output schema. The client must supply an Authorization bearer
 header. This implementation uses the application's JWTs directly and does not
 add OAuth discovery/login endpoints.
 
@@ -81,3 +81,27 @@ transactions; a lock protects the shared test connection without serializing
 the HTTP clients. All existing development-table counts/checksums were unchanged.
 A configured synthetic public Host was tested; actual public hosting and MCP
 Inspector were NOT VERIFIED.
+
+## Catalogue tools and LangChain adapter
+
+`search_restaurants` and `get_menu` now call the same catalogue services as REST.
+The installed SDK supports `Annotated[CallToolResult, PydanticModel]`, used to
+publish typed success/error envelopes while setting `isError` for rejections.
+It validates the returned structured content against that Pydantic model.
+Input validation remains enabled; a small FastMCP subclass translates argument
+validation failures to `INVALID_ARGUMENTS` without including submitted values.
+Service errors preserve fixed codes such as `CITY_MISMATCH`.
+
+The installed adapter accepts `streamable_http` connections with bearer headers.
+Tool-call-style `ainvoke` returns a LangChain `ToolMessage`; successful structured
+MCP content is in `artifact["structured_content"]`, while execution errors set
+`status="error"` and retain the JSON error text. The new tests use
+`MultiServerMCPClient.get_tools()` and invoke both catalogue tools over fresh
+loopback HTTP servers with distinct eval tokens and rollback-isolated data.
+
+Actual verification: the focused adapter run passed both real-HTTP tests; the
+full backend run passed 463 tests with warnings treated as errors. Search/menu
+results matched REST, interleaved and concurrent users retained their own diet
+and allergies, and fixed rejection codes reached the LangChain error messages.
+All existing development-table counts/checksums and raw files were unchanged.
+`pip check` passed. Actual public hosting and MCP Inspector were NOT VERIFIED.

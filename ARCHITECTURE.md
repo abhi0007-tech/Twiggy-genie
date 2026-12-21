@@ -25,8 +25,12 @@ provides the browser interface.
   travel time at 25 km/h. Optional catalogue hours checks use Indian local time;
   a false `is_open` flag always closes the restaurant.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
-  `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile` output.
-  FastAPI owns its session-manager lifespan. Only that tool is registered.
+  `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile`,
+  `search_restaurants` and `get_menu` tools. FastAPI owns its session-manager
+  lifespan. Catalogue tools call the same services as REST; the user is always
+  resolved from the token. `backend/mcp_server/schemas.py` defines typed result
+  envelopes with service data or fixed rejection codes and MCP `isError` flags.
+  A small SDK boundary translates Pydantic argument errors without echoing input.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
@@ -78,7 +82,7 @@ schemas are implemented alongside the existing models:
 | `schemas` | Authentication/profile/address/eval/catalogue schemas; future cart/order schemas |
 | `services` | Catalogue search, menus, availability and delivery-time calculations |
 | `guardrails` | Dietary, allergen, and budget checks |
-| `mcp_server` | JWT-authenticated HTTP server and get_user_profile; future commerce tools |
+| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu tools; future cart/order tools |
 | `agent` | LangGraph agent workflows |
 | `approval` | Human approval handling |
 | `simulator` | Simulated commerce integrations |
@@ -87,10 +91,14 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Commerce MCP tools, agent workflows, and cart/order business logic remain
+Cart/order MCP tools, agent workflows, and cart/order business logic remain
 unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes
 run under outer rollback transactions; no existing data is cleaned up or reset.
+LangChain adapter tests also list/call search and menus over real HTTP, compare
+their data with REST and check distinct users' diets/allergies, including
+overlapping calls. The test fixture serializes database connection access inside
+its outer rollback transaction; HTTP clients themselves run concurrently.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.
