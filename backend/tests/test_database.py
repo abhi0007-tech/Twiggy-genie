@@ -141,4 +141,4 @@ def test_startup_does_not_connect_or_create_tables(monkeypatch):
 
     create_engine.assert_not_called()
     create_tables.assert_not_called()
-    assert not Base.metadata.tables
+    # Metadata may contain registered models, but startup must never execute DDL.

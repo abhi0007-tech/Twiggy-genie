@@ -11,9 +11,12 @@ provides the browser interface.
   root `.env`, with optional secrets and local non-secret defaults.
 - `backend/database.py`: lazy synchronous SQLAlchemy/psycopg engine, session
   factory, shared declarative base, and closing FastAPI session dependency.
-- `backend/migrations/` and `alembic.ini`: Alembic environment with no revisions.
+- `backend/models/`: the 13-table commerce and conversation schema with snapshots
+  and database constraints; see [schema notes](docs/SCHEMA.md).
+- `backend/migrations/` and `alembic.ini`: initial Alembic revision and a
+  development-only online migration guard.
 - `backend/tests/`: isolated settings, database, health, CORS, and dependency
-  tests, plus an opt-in read-only Neon connection test.
+  tests, plus opt-in Neon connection and rollback-based constraint tests.
 - `frontend/`: React with JavaScript, Vite, and Tailwind CSS through its Vite plugin.
 
 The frontend development server uses port 5173 and the backend uses port 8000.
@@ -26,13 +29,13 @@ are opened only when used. App startup does not create tables or run migrations.
 
 ## Reserved modules
 
-These Python packages contain only initialization files. Their responsibilities
-describe future work, not implemented functionality:
+Except for the implemented `models` package, these packages reserve space for
+future functionality:
 
 | Package | Intended responsibility |
 | --- | --- |
 | `api` | Commerce HTTP routes |
-| `models` | Persistence models |
+| `models` | Implemented SQLAlchemy persistence schema |
 | `schemas` | Request and response schemas |
 | `services` | Commerce business logic |
 | `guardrails` | Dietary, allergen, and budget checks |
@@ -45,8 +48,8 @@ describe future work, not implemented functionality:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Authentication, database models/tables, MCP tools, agent workflows, and business
-logic are outside this step. MCP, LangChain MCP adapters, and LangGraph
+Authentication, MCP tools, agent workflows, and business logic remain unimplemented.
+MCP, LangChain MCP adapters, and LangGraph
 dependencies are installed and pinned; the corresponding modules remain empty.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.

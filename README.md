@@ -3,9 +3,9 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 
 ## Day 1: project foundation
 
-The current implementation is a FastAPI health endpoint and a minimal React
-frontend. The remaining backend modules are empty Python packages reserved for
-later implementation. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles.
+The current implementation includes a FastAPI health endpoint, a minimal React
+frontend, and the initial 13-table database schema. Commerce services and the
+agent remain unimplemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles.
 
 ## Prerequisites
 
@@ -75,16 +75,16 @@ preserved. An existing `postgresql+psycopg://` URL also works.
 
 The synchronous SQLAlchemy engine uses psycopg, `pool_pre_ping`, and a 10-second
 connection timeout. The engine and session factory are cached and created only
-on first database use. `Base` is the shared declarative base and currently has
-no tables. Future routes can use `Depends(get_db)` with
+on first database use. `Base` is the shared declarative base for the 13 models
+registered by `backend.models`. Future routes can use `Depends(get_db)` with
 `from backend.database import get_db`; this dependency always closes the session
 and does not automatically commit. Missing or malformed URLs raise a clear
 `DatabaseConfigurationError` with connection details hidden.
 
 Alembic is configured through `alembic.ini` and `backend/migrations/`, using the
-same settings and base metadata. The versions directory is empty. App startup
-does not connect, create tables, or run migrations. No migrations have been
-generated or applied.
+same settings and base metadata. The first revision is `0001_initial_schema`;
+see [schema and migration notes](docs/SCHEMA.md). Online migrations require
+`APP_ENV=development`. App startup does not connect, create tables, or run migrations.
 
 Run the read-only Neon test explicitly:
 
@@ -123,6 +123,17 @@ npm.cmd --prefix frontend run build
 The frontend production build is generated in `frontend/dist/` (ignored by Git).
 Local backend tests isolate configuration from the real `.env` and shell settings;
 configuration tests use temporary files and synthetic values only. Only the
-explicitly enabled `--run-neon` test uses the real database configuration.
+explicitly enabled `--run-neon` tests use the real database configuration.
+Constraint tests require the migrated development schema and roll back every
+test-owned write, including successful writes:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_neon_constraints.py --run-neon -q --tb=short
+```
+
 On macOS/Linux, use `.venv/bin/python` in place of the Windows Python path
 and `npm` in place of `npm.cmd`.
+
+## AI usage log
+
+- 2026-12-21: Codex generated the 13 SQLAlchemy models, initial Alembic migration, schema notes, and rollback-based constraint tests from the project plan and inspected dataset fields.

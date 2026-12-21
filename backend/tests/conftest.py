@@ -9,12 +9,12 @@ def pytest_addoption(parser):
     parser.addoption(
         "--run-neon",
         action="store_true",
-        help="Run the read-only Neon SELECT 1 test using the real DATABASE_URL.",
+        help="Run development Neon tests: SELECT 1 and constraint writes inside rollback transactions.",
     )
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "neon: opt-in read-only test of the configured Neon database")
+    config.addinivalue_line("markers", "neon: opt-in development Neon tests; constraint writes are rolled back")
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +22,7 @@ def isolate_settings(monkeypatch, request):
     """Isolate local tests; only explicitly requested Neon tests use real settings."""
     if request.node.get_closest_marker("neon") is not None:
         if not request.config.getoption("--run-neon"):
-            pytest.skip("Use --run-neon to run SELECT 1 against the configured Neon database.")
+            pytest.skip("Use --run-neon for opt-in development database tests.")
         return
 
     field_names = set(Settings.model_fields)
