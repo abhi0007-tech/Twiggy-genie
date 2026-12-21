@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 DatasetCity = Literal["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"]
+Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+Budget = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)]
 Latitude = Annotated[Decimal, Field(ge=-90, le=90, max_digits=9, decimal_places=6, allow_inf_nan=False)]
 Longitude = Annotated[Decimal, Field(ge=-180, le=180, max_digits=9, decimal_places=6, allow_inf_nan=False)]
 Allergen = Annotated[str, Field(strict=True, min_length=1, pattern=r"\S")]
@@ -14,10 +16,10 @@ Allergen = Annotated[str, Field(strict=True, min_length=1, pattern=r"\S")]
 class ProfileWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    diet: Literal["veg", "jain", "eggetarian", "nonveg"]
+    diet: Diet
     # Unknown tags remain valid: future guardrails must treat them as unverified.
     allergens: list[Allergen] = Field(default_factory=list)
-    default_budget: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    default_budget: Budget | None = None
 
 
 class ProfileRead(ProfileWrite):

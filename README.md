@@ -3,12 +3,12 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 
 ## Day 1: project foundation
 
-The current implementation includes FastAPI health, authentication, profile and
-address endpoints, a minimal React frontend, the initial 13-table database schema
-and a validated catalogue importer.
-Commerce services, MCP HTTP transport/authentication and the agent remain
-unimplemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
-[the implementation plan](docs/Plan.md.md) for later work.
+The current implementation includes FastAPI health, authentication, profile,
+address and eval-token endpoints, authenticated MCP with `get_user_profile`, a
+minimal React frontend, the initial 13-table database schema and a validated
+catalogue importer. Commerce services and the agent remain unimplemented.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
+[the implementation plan](docs/PLAN.md) for later work.
 
 **LLM selection: DEFERRED to Day 4.** This supersedes the plan's original Day 1
 model-selection schedule. No LLM key is needed for Day 1 checks or Day 2 setup.
@@ -70,8 +70,7 @@ development. Production requires `JWT_SECRET` as described below.
 | `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. It is optional for `/health`. |
 | `JWT_SECRET` | Set a private random secret of at least 32 UTF-8 bytes for auth. Required at production startup; optional only for development health-only use. |
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4. |
-| `DEV_MCP_TOKEN_1`, `DEV_MCP_TOKEN_2` | Leave blank for health-only setup. Before enabling MCP authentication, supply distinct random tokens; public setting names and example strings are not suitable tokens. |
-| `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep the local defaults for now; these are configuration placeholders, not an active MCP server or access checks. |
+| `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep local defaults for local use. For hosting, set the public MCP URL and explicitly allow its Host and permitted browser origins. |
 | `FRONTEND_URL`, `APP_ENV` | Keep the local defaults unless changing the frontend URL or application environment. |
 
 MCP host and origin lists use JSON arrays, as shown in `.env.example`.
@@ -101,18 +100,17 @@ available without the secret, while authentication returns 503 until configured.
   neither the hashes nor submitted passwords appear in responses or validation
   errors. Access tokens are signed with HS256 and expire after 30 minutes.
 
-REST routes can use `Depends(backend.auth.get_current_user)`. Its shared
+REST routes use `Depends(backend.auth.get_current_user)`. Its shared
 `backend.auth.resolve_current_user(token, session, settings)` validates the
-signature/expiry and resolves the JWT subject to an existing user. Future MCP
-callers must use that same resolver; no MCP HTTP server or auth adapter is added
-in this step. Missing, expired and tampered bearer tokens return 401 with
+signature/expiry and resolves the JWT subject to an existing user. MCP now uses
+that same resolver in its bearer verifier and profile tool. Missing, expired
+and tampered bearer tokens return 401 with
 `WWW-Authenticate: Bearer` on a protected REST route. The user ID never comes
 from a query parameter or tool argument.
 
-Users with nullable email/password fields remain supported by the schema for
-future eval-token flows. This step creates neither eval tokens nor profiles,
-carts or commerce services. Use `/docs` to try register/login; no login UI was
-added.
+Users with nullable email/password fields are used by the eval-token flow below.
+Register/login do not create profiles, carts or commerce services. Use `/docs`
+to try register/login; no login UI was added.
 
 Authentication checks use synthetic credentials. Local tests use a fresh
 in-memory database and outer rollback transactions. The opt-in Neon auth test
@@ -185,6 +183,73 @@ local-only run. The full backend suite with Neon enabled passed all 211 tests
 with warnings treated as errors. `pip check` and the changed-file secret scan
 passed. All development-table counts/checksums and original raw files remained
 unchanged. Frontend build and MCP HTTP integration are NOT VERIFIED for this step.
+
+## Eval tokens and authenticated MCP
+
+`POST /api/eval/token` accepts exactly these four required fields, with no email,
+password or user ID:
+
+```json
+{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
+```
+
+The four diets and six cities follow the profile/address validation above.
+`budget` must be a nonnegative JSON number fitting the existing two-decimal
+money column; booleans, numeric strings, nulls, excess precision and extra or
+missing fields return 422. Zero is valid. Each successful call creates a new
+passwordless user, its profile and one default address at the city-centre
+coordinates in a single transaction. The response is only `{"token": "..."}`.
+The signed token expires after seven days. Missing catalogue coordinates cause
+503 without creating a partial user. The endpoint requires configured
+`JWT_SECRET`, `DATABASE_URL` and the imported catalogue, but no prior token.
+
+Send either this eval token or a login token as an `Authorization: Bearer ...`
+header to REST and `http://127.0.0.1:8000/mcp`. Login tokens still expire after
+30 minutes. Treat both token types as credentials; keep them out of logs and
+shared files. The previous development MCP token settings and local assignments
+were removed; other `.env` contents were preserved. No static token fallback or
+demo-profile tool is registered.
+
+The stateless Streamable HTTP server exposes one tool:
+
+| Tool | Input | Typed output |
+| --- | --- | --- |
+| `get_user_profile` | No arguments | `diet`, `allergens`, `default_budget` for the token's user |
+
+The tool reuses the REST profile reader and shared token-to-user resolver. Its
+output schema is published through MCP; profiles and address lists stay scoped
+to the authenticated user. A login user without a saved profile receives a
+profile-not-found tool error. FastAPI manages the MCP session-manager lifespan;
+the endpoint is exactly `/mcp`, with no redirect or doubled path.
+
+Host and Origin allowlists remain enabled. For a deployment, set
+`MCP_SERVER_URL` to its public URL, add the exact public Host to
+`MCP_ALLOWED_HOSTS`, and list permitted browser origins in `MCP_ALLOWED_ORIGINS`.
+The automated public-Host test uses an explicitly configured synthetic hostname;
+it does not verify an actual public deployment. Configure MCP clients with the
+bearer header; this step does not implement OAuth login/discovery flows.
+
+```powershell
+New-Item -ItemType Directory -Force .cache | Out-Null
+$testTemp = Join-Path (Get-Location).Path ('.cache/pytest-eval-mcp-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_eval_mcp.py --run-neon -q -W error --tb=short --basetemp $testTemp
+```
+
+All 27 eval/MCP tests passed as part of the full backend suite: 236 tests passed
+with `python -m pytest backend/tests --run-neon -q -W error`. These include fresh
+Uvicorn servers on allocated loopback ports, real HTTP initialize/list/call with
+the official MCP SDK, login-token acceptance, two eval identities and ten
+concurrent tool calls (five per identity) with no profile mixing. The regression
+test checks that `POST /mcp` returns 200 without a Location header or redirect,
+`/mcp/mcp` returns 404, missing/invalid tokens return 401, the configured synthetic
+public Host is accepted, an unknown Host returns 421 and `/health` works.
+Expiry/signature rejection, Origin checks and atomic creation rollback also
+pass. Test sessions use savepoints under outer rollback transactions; a lock
+serializes access to the shared test database connection while HTTP calls run
+concurrently. Existing development-table counts/checksums and raw files,
+including eval intents, remained unchanged. `pip check`, the changed-file secret
+scan, diff whitespace checks and `npm.cmd run build` passed. Actual public
+hosting and external MCP Inspector are NOT VERIFIED.
 
 ## PostgreSQL connection
 
@@ -351,19 +416,23 @@ and `npm` in place of `npm.cmd`.
 
 ## Day 1 audit: 21 December 2026
 
+Checks other than item 5 preserve the historical Day 1 results. Item 5 was
+rechecked after implementing JWT-authenticated MCP; the checks above supersede
+its original missing-server failure and temporary-token issue.
+
 | Check | Result | Evidence |
 | --- | --- | --- |
 | 1. Public repository and tracked/history secret scan | PASS | Unauthenticated GitHub API reports public, created `2026-12-21T08:48:21Z`. Gitleaks 8.30.1 found no leaks in the current source snapshot or all seven local commits across all refs; history is non-shallow and public `main` matches local HEAD. See the separate local-token issue below. |
 | 2. Health, tests and frontend build | PASS | A real Uvicorn HTTP request returned `200` and `{"status":"healthy"}`. Backend: 122 passed with warnings as errors. Existing-environment frontend build and clean-snapshot `npm ci` plus build passed. |
 | 3. Configuration and `.env` exclusion | PASS | Configuration tests cover environment/dotenv precedence, defaults and startup without database/LLM values. `.env` is ignored and untracked; `.env.example` is tracked. |
 | 4. Python dependency check and MCP versions | PASS | `pip check`: no broken requirements. Installed/imported `mcp==1.30.0`, `langchain-mcp-adapters==0.3.2`, `langgraph==1.3.5`. |
-| 5. MCP tool call over HTTP at `/mcp` | FAIL | Actual `tools/call` POST returned 404; no server is mounted. Bad-token rejection: NOT VERIFIED (also 404, not an auth result). User isolation: NOT VERIFIED. Public Host acceptance: NOT VERIFIED (request also returned 404). Dependency imports do not verify the transport. |
+| 5. MCP tool call over HTTP at `/mcp` | PASS (local recheck) | Fresh-server HTTP initialize/list/call of `get_user_profile` succeeds with eval and login JWTs. `/mcp` returns 200 without redirect; `/mcp/mcp` returns 404. Missing/invalid tokens return 401; separate and concurrent users retain their own profiles. Configured synthetic public Host accepted, unknown Host rejected. Actual public deployment: NOT VERIFIED. The original 404 occurred before a server was implemented or mounted. |
 | 6. Neon connection | PASS | Development Neon `SELECT 1` succeeded. |
 | 7. Tables and migration | PASS | Exactly 13 application tables plus `alembic_version`; database revision and migration head both `0001_initial_schema`. |
 | 8. Dataset and safe re-import | PASS | Every expected count matched; no duplicate IDs, orphan dishes or CSV/JSON disagreement. Both audit re-imports changed zero rows. Checksums of every table and every raw file were unchanged. |
 
 Gitleaks detected no private credential leak. A supplementary comparison found
-that the current local development MCP token values equal public setting names
+that the then-current local development MCP token values equalled public setting names
 present in source/history. These are unsuitable authentication credentials and
 must be replaced privately before token validation is enabled. This audit did
 not edit `.env`. Secret scanning is a detection check, not proof that every
@@ -380,14 +449,12 @@ separate from local runtime verification.
 
 ## Day 2 readiness
 
-- Day 1 is incomplete: the MCP HTTP connection, token rejection, user isolation
-  and public Host checks have not passed. Implement and verify those in a
-  separate step; this review adds no server or tools.
-- Replace the two public development-token placeholders before enabling MCP
-  authentication. Day 2 JWT auth now requires a private random `JWT_SECRET`.
-- The importer, its tests, raw-file index removals and documentation are still
-  pending locally. They need a reviewed commit and approved push before another
-  developer's fresh public clone can reproduce this working tree.
+- MCP HTTP calls, bad-token rejection and user isolation now pass locally. Host
+  acceptance passes for a configured synthetic public hostname. Actual public
+  deployment remains NOT VERIFIED.
+- REST, eval tokens and MCP share the private `JWT_SECRET`. The temporary MCP
+  tokens have been removed. New local changes still require review and explicit
+  approval before any commit or push.
 - No verified organizer download URL is recorded. The tested historical snapshot
   above provides a reproducible fallback while that commit remains accessible;
   the current local dataset and Neon connection work.
@@ -403,3 +470,5 @@ separate from local runtime verification.
 - 2026-12-21: Codex audited Day 1 with HTTP, test, build, dependency, Git-history secret-scan and live Neon/import checks, and updated this setup guide and readiness report. Audit helpers stayed in ignored scratch storage; no application features were added, no secrets were printed, and no commit or push was made during the review.
 - 2026-12-21: Codex generated register/login routes, Argon2 password hashing, expiring JWT issuance, a shared token-to-user resolver, production signing-secret checks and rollback-isolated authentication tests, reusing the existing user schema and database sessions. MCP transport, eval tokens and commerce services were not implemented in this step.
 - 2026-12-21: Codex generated token-scoped profile and address APIs, validation for the four diets and six dataset cities, city-average coordinate fallback and rollback-isolated validation/ownership tests, reusing the existing schema, authentication dependency and coordinate helper.
+- 2026-12-21: Codex generated atomic eval-user/profile/address creation with seven-day JWTs, connected Streamable HTTP MCP and the typed get_user_profile tool to the existing JWT resolver, removed obsolete development-token settings/assignments, and added rollback-isolated REST/MCP HTTP validation and user-isolation tests. No commerce tools or agent workflows were added.
+- 2026-12-21: Codex diagnosed the historical MCP 404, added fresh-server HTTP path/auth/Host/health regression checks and concurrent user-isolation tests, reran all backend tests and the frontend build, updated the Day 1 MCP result, and renamed the unchanged plan to docs/PLAN.md with updated references.

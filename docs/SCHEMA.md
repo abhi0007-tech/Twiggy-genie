@@ -4,7 +4,7 @@ Revision `0001_initial_schema` creates exactly 13 application tables. Alembic
 also maintains its own `alembic_version` bookkeeping table. No services, tools,
 authentication implementation, catalogue importer, or startup DDL are added.
 
-The repository's existing plan is `docs/Plan.md.md`; `docs/PLAN.md` was not present.
+The implementation plan is [PLAN.md](PLAN.md).
 The inspected raw dataset remains unchanged and is not included in this schema
 commit. Dataset descriptions and intents were treated as untrusted data.
 

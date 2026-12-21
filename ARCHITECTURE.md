@@ -1,7 +1,7 @@
 # Twiggy Genie architecture
 
-Twiggy Genie is a modular monolith: one Python backend owns the commerce API
-and will host the MCP server and LangGraph agent. A separate React frontend
+Twiggy Genie is a modular monolith: one Python backend owns the REST API and MCP
+server and will host the LangGraph agent. A separate React frontend
 provides the browser interface.
 
 ## Current implementation
@@ -14,8 +14,14 @@ provides the browser interface.
   and address APIs, typed input/response validation and six-city restrictions.
   Missing coordinates reuse `backend.locations.get_city_default_coordinates`;
   no profile/address migration or additional table is needed.
+- `backend/api/eval.py` and `backend/schemas/eval.py`: exact four-field eval input,
+  atomic passwordless user/profile/default-address creation and seven-day tokens.
+- `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
+  `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile` output.
+  FastAPI owns its session-manager lifespan. Only that tool is registered.
 - `backend/auth.py`: Argon2id password hashing, 30-minute HS256 JWTs, a shared
-  token-to-user resolver for REST/future MCP and a REST bearer dependency.
+  token-to-user resolver for REST/MCP and a REST bearer dependency. Eval issuance
+  reuses the signer with a seven-day lifetime. No temporary token fallback exists.
 - `backend/config.py`: typed configuration from environment variables and the
   root `.env`, with optional secrets and local non-secret defaults.
 - `backend/database.py`: lazy synchronous SQLAlchemy/psycopg engine, session
@@ -33,7 +39,9 @@ Only `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default
 for cross-origin GET, POST, PUT and DELETE requests. `FRONTEND_URL` changes the frontend origin;
 the existing `CORS_ORIGINS` override remains supported. Environment variables
 take precedence over the root `.env`. Loading configuration does not connect
-to databases, call an LLM, or enable MCP access checks. Database connections
+to databases or call an LLM. The MCP route verifies bearer tokens through
+the same user resolver as REST, then rechecks identity when reading a profile.
+Database connections
 are opened only when used. App startup does not create tables or run migrations.
 Production startup requires a private `JWT_SECRET` of at least 32 UTF-8 bytes.
 Development health checks can run without it; auth endpoints then return 503.
@@ -52,12 +60,12 @@ schemas are implemented alongside the existing models:
 
 | Package | Intended responsibility |
 | --- | --- |
-| `api` | Authentication, profile and address routes; future commerce routes |
+| `api` | Authentication, profile, address and eval-token routes; future commerce routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address schemas; future commerce schemas |
+| `schemas` | Authentication/profile/address/eval schemas; future commerce schemas |
 | `services` | Commerce business logic |
 | `guardrails` | Dietary, allergen, and budget checks |
-| `mcp_server` | MCP server and tools |
+| `mcp_server` | JWT-authenticated HTTP server and get_user_profile; future commerce tools |
 | `agent` | LangGraph agent workflows |
 | `approval` | Human approval handling |
 | `simulator` | Simulated commerce integrations |
@@ -66,8 +74,10 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-MCP tools, agent workflows, and commerce business logic remain unimplemented.
-MCP, LangChain MCP adapters, and LangGraph
-dependencies are installed and pinned; the corresponding modules remain empty.
+Commerce MCP tools, agent workflows, and commerce business logic remain
+unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
+Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
+including distinct eval identities and a login identity. All test-owned writes
+run under outer rollback transactions; no existing data is cleaned up or reset.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.

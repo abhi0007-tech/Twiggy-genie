@@ -54,10 +54,10 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     return bool(password_hash) and matched
 
 
-def create_access_token(user_id: UUID, settings: Settings) -> str:
+def create_access_token(user_id: UUID, settings: Settings, *, lifetime: timedelta = ACCESS_TOKEN_TTL) -> str:
     now = datetime.now(timezone.utc)
     return jwt.encode(
-        {"sub": str(user_id), "iat": now, "exp": now + ACCESS_TOKEN_TTL},
+        {"sub": str(user_id), "iat": now, "exp": now + lifetime},
         signing_key(settings), algorithm=JWT_ALGORITHM,
     )
 
@@ -68,7 +68,7 @@ def unauthorized() -> HTTPException:
 
 
 def resolve_current_user(token: str, session: Session, settings: Settings) -> User:
-    """Shared token-to-user resolver for REST and future MCP callers."""
+    """Shared token-to-user resolver for REST and MCP callers."""
     key = signing_key(settings)
     try:
         payload = jwt.decode(token, key, algorithms=[JWT_ALGORITHM], options={"require": ["sub", "iat", "exp"]})

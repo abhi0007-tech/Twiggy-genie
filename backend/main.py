@@ -1,19 +1,32 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from backend.api.auth import router as auth_router
+from backend.api.eval import router as eval_router
 from backend.api.profile import router as profile_router
 from backend.auth import signing_key
 from backend.config import Settings
+from backend.mcp_server.server import create_mcp_server
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.app_env.strip().lower() in {"production", "prod"}:
         signing_key(settings)
-    app = FastAPI(title="Twiggy Genie")
+    mcp = create_mcp_server(settings)
+    mcp_app = mcp.streamable_http_app()
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async with mcp.session_manager.run():
+            yield
+
+    app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
     app.state.settings = settings
     app.add_middleware(
         CORSMiddleware,
@@ -30,11 +43,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(profile_router)
+    app.include_router(eval_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "healthy"}
 
+    # An exact ASGI route avoids /mcp/mcp and leaves other REST routes untouched.
+    app.router.routes.append(Route("/mcp", mcp_app, methods=["GET", "POST", "DELETE"]))
     return app
 
 

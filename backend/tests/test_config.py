@@ -12,8 +12,6 @@ SECRET_FIELDS = (
     "database_url",
     "jwt_secret",
     "llm_api_key",
-    "dev_mcp_token_1",
-    "dev_mcp_token_2",
 )
 
 
@@ -71,8 +69,6 @@ def test_environment_loads_requested_fields(monkeypatch):
         "MCP_SERVER_URL": "http://127.0.0.1:9000/mcp",
         "MCP_ALLOWED_HOSTS": '["localhost:9000"]',
         "MCP_ALLOWED_ORIGINS": '["http://localhost:4173"]',
-        "DEV_MCP_TOKEN_1": "synthetic-token-one",
-        "DEV_MCP_TOKEN_2": "synthetic-token-two",
         "FRONTEND_URL": "http://localhost:4173",
         "APP_ENV": "test",
     }

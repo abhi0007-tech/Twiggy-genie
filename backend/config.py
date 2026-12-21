@@ -27,8 +27,6 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
-    dev_mcp_token_1: SecretStr | None = None
-    dev_mcp_token_2: SecretStr | None = None
     frontend_url: str = "http://localhost:5173"
     app_env: str = "development"
 

@@ -29,7 +29,7 @@ specific installed versions, rather than assumptions from another SDK version.
 | Transport security | `mcp/server/transport_security.py` defines `TransportSecuritySettings` and Host/Origin validation. FastMCP auto-enables local DNS rebinding protection when its host is loopback. Explicit settings support `enable_dns_rebinding_protection`, `allowed_hosts`, and `allowed_origins`, including `:*` port patterns. |
 | FastAPI mounting | `fastapi/applications.py` defines `FastAPI(Starlette)`; `starlette/applications.py` exposes `mount()`. The MCP HTTP app is compatible with this ASGI mounting interface. |
 
-## Notes for the future server implementation
+## Original integration notes (before implementation)
 
 - The HTTP application's lifespan runs `FastMCP.session_manager.run()`. The
   parent FastAPI lifespan must manage the session manager when the MCP app
@@ -40,8 +40,8 @@ specific installed versions, rather than assumptions from another SDK version.
 - Pass explicit transport security settings from project configuration when
   the server is implemented. HTTP CORS middleware and MCP Host/Origin checks
   are separate controls.
-- The current `DEV_MCP_TOKEN_*` settings do not enable authentication by
-  themselves. No verifier, auth middleware, or MCP route has been added.
+- At dependency verification time, the temporary development-token settings did
+  not enable authentication. They have since been removed; see the update below.
 
 ## Smoke test
 
@@ -55,3 +55,29 @@ with Python warnings treated as errors. A second `pip check` also passed.
 The tests used a fresh directory under `.cache/` for pytest temporary files
 to avoid the Windows sandbox's system temporary-directory cleanup restriction.
 No live MCP transport, authentication flow, or mounted server was exercised.
+
+## Eval/JWT integration update
+
+The server is now implemented in `backend/mcp_server/server.py`, registered at
+exactly `/mcp` in FastAPI with the SDK session manager in the parent lifespan.
+It uses stateless Streamable HTTP with JSON responses, explicit transport
+security settings and the SDK bearer-auth middleware. The verifier calls
+`backend.auth.resolve_current_user`; the tool uses that same resolver and the
+existing REST profile reader. Both seven-day eval JWTs and 30-minute login JWTs
+are accepted. No static-token fallback or demo-profile tool is registered.
+
+Only `get_user_profile` is exposed, with no user ID input and a Pydantic
+`ProfileRead` output schema. The client must supply an Authorization bearer
+header. This implementation uses the application's JWTs directly and does not
+add OAuth discovery/login endpoints.
+
+All 27 eval/MCP tests passed within the full 236-test backend run, including
+SDK initialize/list/call on fresh local HTTP servers, two eval users isolated
+across REST/MCP, ten concurrent profile calls without identity mixing,
+login-token acceptance, invalid-token rejection and configured Host/Origin
+validation. The HTTP route regression verifies `/mcp` returns 200 without a
+redirect, `/mcp/mcp` returns 404 and `/health` works. Writes used outer rollback
+transactions; a lock protects the shared test connection without serializing
+the HTTP clients. All existing development-table counts/checksums were unchanged.
+A configured synthetic public Host was tested; actual public hosting and MCP
+Inspector were NOT VERIFIED.
