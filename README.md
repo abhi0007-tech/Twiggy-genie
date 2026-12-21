@@ -251,6 +251,44 @@ including eval intents, remained unchanged. `pip check`, the changed-file secret
 scan, diff whitespace checks and `npm.cmd run build` passed. Actual public
 hosting and external MCP Inspector are NOT VERIFIED.
 
+## Diet and allergen rules
+
+`backend.guardrails` exposes pure `diet_allows`, `normalize_allergens`,
+`check_allergens` and `assess_dish` functions. They accept catalogue fields and
+user preferences without database or LLM calls. `assess_dish` returns an
+immutable `Eligibility` with `status` and `reason_code`:
+
+| Status | Reason code | Meaning |
+| --- | --- | --- |
+| `eligible` | `ELIGIBLE` | Diet and requested allergen checks pass. |
+| `blocked` | `DIET_VIOLATION` | Dish conflicts with the selected diet. |
+| `blocked` | `ALLERGEN_VIOLATION` | Requested allergen is declared, or fish/unknown allergen is named in the dish. |
+| `unverified` | `UNKNOWN_ALLERGEN` | An unknown allergen was requested and is not named; absence cannot be verified. |
+
+Veg accepts only `veg`; eggetarian accepts `veg` and `egg`; nonveg accepts all
+three catalogue types. Jain uses only the `jain_friendly` flag. User allergy
+words are case-insensitive, stripped and deduplicated, with the plan's explicit
+aliases expanded to tags. `seafood` expands to `shellfish` and `fish`; fish is
+checked against dish names because the catalogue has no fish tag. Unknown
+allergens such as sesame block dishes naming them and leave all others
+unverified. A definite diet/allergen block takes precedence over unverified.
+Original catalogue values and user inputs are not modified. These functions
+are not wired to search/cart endpoints in this step.
+
+`backend/tests/test_guardrails.py` covers the diet/type/flag matrix, each alias,
+all known-tag pairs, fish names, unknown allergens and mixed restrictions.
+`backend/tests/test_guardrails_catalogue.py` checks every imported dish across
+four diets and twelve allergy profiles using a read-only database query.
+
+Verification: the full backend suite passed **389 tests** with `--run-neon -W
+error`, including 105 guardrail unit cases and 48 catalogue scenarios covering
+all 3,000 dishes (**144,000 decisions**). With no requested allergies, eligible
+counts were veg 2,032; eggetarian 2,225; nonveg 3,000; Jain 768. For nonveg users,
+fish blocked 93 dishes and seafood blocked 284; sesame left all 3,000 unverified
+and none eligible. Existing development-table counts/checksums and raw files
+were unchanged. These are diet/allergen results, independent of city,
+restaurant availability, budget or future commerce checks.
+
 ## PostgreSQL connection
 
 Set `DATABASE_URL` privately in the root `.env` or environment to the connection
@@ -472,3 +510,4 @@ separate from local runtime verification.
 - 2026-12-21: Codex generated token-scoped profile and address APIs, validation for the four diets and six dataset cities, city-average coordinate fallback and rollback-isolated validation/ownership tests, reusing the existing schema, authentication dependency and coordinate helper.
 - 2026-12-21: Codex generated atomic eval-user/profile/address creation with seven-day JWTs, connected Streamable HTTP MCP and the typed get_user_profile tool to the existing JWT resolver, removed obsolete development-token settings/assignments, and added rollback-isolated REST/MCP HTTP validation and user-isolation tests. No commerce tools or agent workflows were added.
 - 2026-12-21: Codex diagnosed the historical MCP 404, added fresh-server HTTP path/auth/Host/health regression checks and concurrent user-isolation tests, reran all backend tests and the frontend build, updated the Day 1 MCP result, and renamed the unchanged plan to docs/PLAN.md with updated references.
+- 2026-12-21: Codex generated pure diet/allergen guardrail functions, explicit allergy-word normalization, conservative unknown-allergen decisions, unit tests and read-only whole-catalogue checks. No database schema, API endpoints or LLM workflows were added in this step.

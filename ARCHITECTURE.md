@@ -19,6 +19,10 @@ provides the browser interface.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile` output.
   FastAPI owns its session-manager lifespan. Only that tool is registered.
+- `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
+  explicit user-word aliases and conservative unknown-allergen handling. Inputs
+  are catalogue fields rather than ORM objects; no database or LLM calls occur.
+  Search/cart integration and budget checks remain for later steps.
 - `backend/auth.py`: Argon2id password hashing, 30-minute HS256 JWTs, a shared
   token-to-user resolver for REST/MCP and a REST bearer dependency. Eval issuance
   reuses the signer with a seven-day lifetime. No temporary token fallback exists.
