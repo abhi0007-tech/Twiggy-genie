@@ -6,7 +6,12 @@ provides the browser interface.
 
 ## Current implementation
 
-- `backend/main.py`: FastAPI application, development CORS, and `GET /health`.
+- `backend/main.py`: FastAPI application, development CORS, production signing-key
+  guard, validation-error redaction and `GET /health`.
+- `backend/api/auth.py` and `backend/schemas/auth.py`: register/login routes and
+  input/public response schemas; the existing nullable `User` fields are reused.
+- `backend/auth.py`: Argon2id password hashing, 30-minute HS256 JWTs, a shared
+  token-to-user resolver for REST/future MCP and a REST bearer dependency.
 - `backend/config.py`: typed configuration from environment variables and the
   root `.env`, with optional secrets and local non-secret defaults.
 - `backend/database.py`: lazy synchronous SQLAlchemy/psycopg engine, session
@@ -21,22 +26,28 @@ provides the browser interface.
 
 The frontend development server uses port 5173 and the backend uses port 8000.
 Only `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default
-for cross-origin GET requests. `FRONTEND_URL` changes the frontend origin;
+for cross-origin GET and POST requests. `FRONTEND_URL` changes the frontend origin;
 the existing `CORS_ORIGINS` override remains supported. Environment variables
 take precedence over the root `.env`. Loading configuration does not connect
 to databases, call an LLM, or enable MCP access checks. Database connections
 are opened only when used. App startup does not create tables or run migrations.
+Production startup requires a private `JWT_SECRET` of at least 32 UTF-8 bytes.
+Development health checks can run without it; auth endpoints then return 503.
+User identity is resolved from a verified JWT subject, never a caller-supplied
+user ID. Password hashes stay internal; responses explicitly expose only user
+ID/email. Auth tests wrap route commits in savepoints under outer transactions
+and roll back their writes.
 
 ## Reserved modules
 
-Except for the implemented `models` package, these packages reserve space for
-future functionality:
+Most packages reserve space for future functionality. Authentication routes and
+schemas are implemented alongside the existing models:
 
 | Package | Intended responsibility |
 | --- | --- |
-| `api` | Commerce HTTP routes |
+| `api` | Implemented authentication routes; future commerce HTTP routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Request and response schemas |
+| `schemas` | Authentication request/public response schemas; future commerce schemas |
 | `services` | Commerce business logic |
 | `guardrails` | Dietary, allergen, and budget checks |
 | `mcp_server` | MCP server and tools |
@@ -48,7 +59,7 @@ future functionality:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Authentication, MCP tools, agent workflows, and business logic remain unimplemented.
+MCP tools, agent workflows, and commerce business logic remain unimplemented.
 MCP, LangChain MCP adapters, and LangGraph
 dependencies are installed and pinned; the corresponding modules remain empty.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs

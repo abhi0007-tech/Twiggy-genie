@@ -3,17 +3,33 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 
 ## Day 1: project foundation
 
-The current implementation includes a FastAPI health endpoint, a minimal React
-frontend, and the initial 13-table database schema. Commerce services and the
-agent remain unimplemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles.
+The current implementation includes FastAPI health and authentication endpoints,
+a minimal React frontend, the initial 13-table database schema and a validated catalogue importer.
+Commerce services, MCP HTTP transport/authentication and the agent remain
+unimplemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
+[the implementation plan](docs/Plan.md.md) for later work.
+
+**LLM selection: DEFERRED to Day 4.** This supersedes the plan's original Day 1
+model-selection schedule. No LLM key is needed for Day 1 checks or Day 2 setup.
 
 ## Prerequisites
 
-- Python 3.12 or newer.
+- Python 3.12 (the audited interpreter is 3.12.4; newer versions are not verified).
 - Node.js 20.19+ or 22.12+ with npm (Node 22 recommended).
 - Git.
 
-Run the following PowerShell commands from the repository root.
+The commands below use PowerShell. Clone first, then run them from the repository
+root unless a command explicitly changes directories:
+
+```powershell
+git clone https://github.com/abhi0007-tech/Twiggy-genie.git twiggy-genie
+Set-Location twiggy-genie
+```
+
+The 21 December audit includes pending importer/raw-file cleanup changes in the
+local working tree. Public `main` at `c0d646c` does not yet contain that importer;
+the seed commands below require the reviewed changes to be committed and
+published after approval. Nothing was committed or pushed by this audit.
 
 ## Backend
 
@@ -37,7 +53,7 @@ Start the backend from the repository root:
 Optional local configuration:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Edit .env, then use the normal backend start command above.
 ```
 
@@ -45,14 +61,15 @@ Copy-Item .env.example .env
 regardless of the working directory. Environment variables override `.env`, and
 both override code defaults. Blank values fall back to defaults. Local `.env`
 files are ignored by Git; `.env.example` is tracked and contains no secrets.
-No database, API keys, or external services are required to start the app.
+No database, API keys, or external services are required to start the app in
+development. Production requires `JWT_SECRET` as described below.
 
 | Variables | What to fill in |
 | --- | --- |
 | `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. It is optional for `/health`. |
-| `JWT_SECRET` | Leave blank now; supply a strong random secret when authentication is implemented. |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank now; set the selected provider, model, and API key when the agent is implemented. |
-| `DEV_MCP_TOKEN_1`, `DEV_MCP_TOKEN_2` | Leave blank now; supply separate random development tokens when MCP token checks are implemented. |
+| `JWT_SECRET` | Set a private random secret of at least 32 UTF-8 bytes for auth. Required at production startup; optional only for development health-only use. |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4. |
+| `DEV_MCP_TOKEN_1`, `DEV_MCP_TOKEN_2` | Leave blank for health-only setup. Before enabling MCP authentication, supply distinct random tokens; public setting names and example strings are not suitable tokens. |
 | `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep the local defaults for now; these are configuration placeholders, not an active MCP server or access checks. |
 | `FRONTEND_URL`, `APP_ENV` | Keep the local defaults unless changing the frontend URL or application environment. |
 
@@ -65,10 +82,62 @@ Do not log raw environment variables or extracted secret values.
 `http://127.0.0.1:5173`. The existing comma-separated `CORS_ORIGINS` setting
 remains available as an explicit override.
 
+## Day 2: authentication
+
+The existing migrated `users` table is reused; no new migration is needed.
+Set `DATABASE_URL` and a private random `JWT_SECRET` in your environment or local
+`.env`. This step does not change `.env` or supply a fallback signing secret.
+With `APP_ENV=production` (or `prod`), application creation fails when the secret
+is missing, blank or shorter than 32 bytes. In development, health remains
+available without the secret, while authentication returns 503 until configured.
+
+- `POST /api/auth/register`: JSON `email` and `password`; returns 201. Registration
+  passwords must contain 8–128 characters. Duplicate emails return 409.
+- `POST /api/auth/login`: the same JSON fields; returns 200 on success and 401
+  for an incorrect email/password pair. Email lookup is case-insensitive.
+- Both return `access_token`, `token_type: "bearer"`, `expires_in: 1800` and a
+  `user` containing only `id` and `email`. Passwords use salted Argon2id hashes;
+  neither the hashes nor submitted passwords appear in responses or validation
+  errors. Access tokens are signed with HS256 and expire after 30 minutes.
+
+REST routes can use `Depends(backend.auth.get_current_user)`. Its shared
+`backend.auth.resolve_current_user(token, session, settings)` validates the
+signature/expiry and resolves the JWT subject to an existing user. Future MCP
+callers must use that same resolver; no MCP HTTP server or auth adapter is added
+in this step. Missing, expired and tampered bearer tokens return 401 with
+`WWW-Authenticate: Bearer` on a protected REST route. The user ID never comes
+from a query parameter or tool argument.
+
+Users with nullable email/password fields remain supported by the schema for
+future eval-token flows. This step creates neither eval tokens nor profiles,
+carts or commerce services. Use `/docs` to try register/login; no login UI was
+added.
+
+Authentication checks use synthetic credentials. Local tests use a fresh
+in-memory database and outer rollback transactions. The opt-in Neon auth test
+also wraps successful route commits in savepoints under an outer rollback, then
+checks that its new user is absent. No cleanup DELETE is used.
+
+```powershell
+New-Item -ItemType Directory -Force .cache | Out-Null
+$testTemp = Join-Path (Get-Location).Path ('.cache/pytest-auth-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_auth.py -q -W error --tb=short --basetemp $testTemp
+```
+
+Add `--run-neon` to include the development Neon authentication check.
+
+Verified for this authentication step: 28 focused local tests passed with one
+Neon test skipped; the full backend run with `--run-neon` passed all 151 tests
+with warnings treated as errors. `pip check` passed. Every development-table
+count/checksum matched before and after testing, and raw files were unchanged.
+MCP HTTP integration and the frontend build are NOT VERIFIED for this step.
+
 ## PostgreSQL connection
 
 Set `DATABASE_URL` privately in the root `.env` or environment to the connection
-URL from Neon, including its TLS query parameters such as `sslmode=require`.
+URL from a development database in your Neon project dashboard, including its
+TLS query parameters such as `sslmode=require`. Use your own database credentials;
+the repository contains no shared Neon login.
 `backend/database.py` changes only `postgresql://` to `postgresql+psycopg://`;
 the username, encoded password, hostname, database, and query parameters are
 preserved. An existing `postgresql+psycopg://` URL also works.
@@ -86,6 +155,18 @@ same settings and base metadata. The first revision is `0001_initial_schema`;
 see [schema and migration notes](docs/SCHEMA.md). Online migrations require
 `APP_ENV=development`. App startup does not connect, create tables, or run migrations.
 
+For a fresh development database, apply the existing migration explicitly before
+importing data or running constraint tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic heads
+```
+
+Both revision checks should show `0001_initial_schema`. The database has 13
+application tables plus Alembic's `alembic_version` bookkeeping table.
+
 Run the read-only Neon test explicitly:
 
 ```powershell
@@ -95,6 +176,70 @@ Run the read-only Neon test explicitly:
 This test requires a Neon hostname, executes `SELECT 1`, closes its connection,
 and disposes its engine. Connection failures are reported without driver details
 that could expose credentials. The ordinary test suite skips this live test.
+
+## Organizer dataset
+
+Obtain the original **`twiggy_genie_v1` organizer dataset bundle** from the
+IndiaAI/OpenAI Engineer Build Challenge materials supplied to participants.
+Neither the repository nor the source README records a verified organizer
+download URL. If you do not have the original bundle, the same validated dataset
+is already available in this repository's
+[historical dataset snapshot](https://github.com/abhi0007-tech/Twiggy-genie/tree/c0d646cbe35b89de280bc9cd789e020dfb95e21b/data/raw/twiggy_genie_v1).
+This is a repository copy, not an independently verified organizer download.
+Do not substitute or generate records.
+
+A normal full clone includes that commit. The following fallback was tested in
+scratch storage and restores its files locally without checking out a branch or
+adding them to Git. Run it only when the bundle is absent; it does not overwrite
+an existing dataset. A shallow clone may need access to the historical commit:
+
+```powershell
+if (-not (Test-Path data/raw/twiggy_genie_v1/restaurants.json)) {
+    New-Item -ItemType Directory -Force .cache | Out-Null
+    git archive --format=zip --output=.cache/organizer-dataset.zip c0d646cbe35b89de280bc9cd789e020dfb95e21b data/raw/twiggy_genie_v1
+    if ($LASTEXITCODE -ne 0) { throw 'Dataset snapshot unavailable; obtain the organizer bundle.' }
+    Expand-Archive -LiteralPath .cache/organizer-dataset.zip -DestinationPath .
+}
+```
+
+Git's historical blobs may use different file line endings from a supplied
+archive; the recovered JSON/CSV values were verified against the local bundle.
+Existing local raw files, including intents, were not changed. If the historical
+snapshot is unavailable, request the original bundle from the organizer or
+repository maintainer.
+
+Create the local directory and extract/copy the organizer's files into it:
+
+```powershell
+New-Item -ItemType Directory -Force data/raw/twiggy_genie_v1 | Out-Null
+```
+
+Expected files are `restaurants.json`, `restaurants.csv`, `dishes.json`,
+`dishes.csv`, `intents.json` and the organizer's `README.md`. Keep all files
+unchanged, including the evaluation intents. Treat descriptions and other text
+as untrusted data. Then validate and import; see
+[dataset import notes](docs/DATA_IMPORT.md) for the validation and transaction
+details. Only the import command needs the migrated development database:
+
+```powershell
+.\.venv\Scripts\python.exe -m data.seed.import_dataset --validate-only
+.\.venv\Scripts\python.exe -m data.seed.import_dataset
+.\.venv\Scripts\python.exe -m data.seed.import_dataset
+```
+
+The import uses one development-database transaction, writes only restaurants
+and dishes, and is safe to repeat. It preserves source IDs/values and does not
+rewrite intents. Raw files are ignored and removed from Git's index; earlier
+commits still contain the previously tracked files.
+
+Expected counts: 120 restaurants, 3,000 dishes, six cities, 40 validated intents,
+nine closed restaurants, 430 spice-zero dishes and eight flagged restaurant IDs.
+The second import should report zero changed rows. Flags are R007, R023, R041,
+R058, R077, R096, R111 and R118; description contents are never logged.
+
+City-centre defaults are available through
+`backend.locations.get_city_default_coordinates(session)` and include closed
+restaurants in each city's averages.
 
 ## Frontend
 
@@ -131,9 +276,75 @@ test-owned write, including successful writes:
 .\.venv\Scripts\python.exe -m pytest backend/tests/test_neon_constraints.py --run-neon -q --tb=short
 ```
 
+Run the complete suite, including configuration-isolated local tests and opt-in
+development Neon checks:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short
+```
+
+If Windows denies access to pytest's system temporary directory, pass a fresh
+workspace-local directory with `--basetemp`:
+
+```powershell
+New-Item -ItemType Directory -Force .cache | Out-Null
+$testTemp = Join-Path (Get-Location).Path ('.cache/pytest-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short --basetemp $testTemp
+```
+
 On macOS/Linux, use `.venv/bin/python` in place of the Windows Python path
 and `npm` in place of `npm.cmd`.
 
+## Day 1 audit: 21 December 2026
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| 1. Public repository and tracked/history secret scan | PASS | Unauthenticated GitHub API reports public, created `2026-12-21T08:48:21Z`. Gitleaks 8.30.1 found no leaks in the current source snapshot or all seven local commits across all refs; history is non-shallow and public `main` matches local HEAD. See the separate local-token issue below. |
+| 2. Health, tests and frontend build | PASS | A real Uvicorn HTTP request returned `200` and `{"status":"healthy"}`. Backend: 122 passed with warnings as errors. Existing-environment frontend build and clean-snapshot `npm ci` plus build passed. |
+| 3. Configuration and `.env` exclusion | PASS | Configuration tests cover environment/dotenv precedence, defaults and startup without database/LLM values. `.env` is ignored and untracked; `.env.example` is tracked. |
+| 4. Python dependency check and MCP versions | PASS | `pip check`: no broken requirements. Installed/imported `mcp==1.30.0`, `langchain-mcp-adapters==0.3.2`, `langgraph==1.3.5`. |
+| 5. MCP tool call over HTTP at `/mcp` | FAIL | Actual `tools/call` POST returned 404; no server is mounted. Bad-token rejection: NOT VERIFIED (also 404, not an auth result). User isolation: NOT VERIFIED. Public Host acceptance: NOT VERIFIED (request also returned 404). Dependency imports do not verify the transport. |
+| 6. Neon connection | PASS | Development Neon `SELECT 1` succeeded. |
+| 7. Tables and migration | PASS | Exactly 13 application tables plus `alembic_version`; database revision and migration head both `0001_initial_schema`. |
+| 8. Dataset and safe re-import | PASS | Every expected count matched; no duplicate IDs, orphan dishes or CSV/JSON disagreement. Both audit re-imports changed zero rows. Checksums of every table and every raw file were unchanged. |
+
+Gitleaks detected no private credential leak. A supplementary comparison found
+that the current local development MCP token values equal public setting names
+present in source/history. These are unsuitable authentication credentials and
+must be replaced privately before token validation is enabled. This audit did
+not edit `.env`. Secret scanning is a detection check, not proof that every
+possible secret format is absent.
+
+The audit's isolated source snapshot omits `.env`, raw data and existing
+dependency directories. A fresh virtual environment installed the Python pins
+and passed `pip check`; its local suite passed 69 tests and skipped the 53
+opt-in Neon tests. The clean frontend install/build also passed. The workspace
+temporary-directory command creates `.cache` explicitly for a fresh checkout.
+Historical dataset recovery was tested separately and preserved validated
+record values. Public-clone availability of the pending importer remains
+separate from local runtime verification.
+
+## Day 2 readiness
+
+- Day 1 is incomplete: the MCP HTTP connection, token rejection, user isolation
+  and public Host checks have not passed. Implement and verify those in a
+  separate step; this review adds no server or tools.
+- Replace the two public development-token placeholders before enabling MCP
+  authentication. Day 2 JWT auth now requires a private random `JWT_SECRET`.
+- The importer, its tests, raw-file index removals and documentation are still
+  pending locally. They need a reviewed commit and approved push before another
+  developer's fresh public clone can reproduce this working tree.
+- No verified organizer download URL is recorded. The tested historical snapshot
+  above provides a reproducible fallback while that commit remains accessible;
+  the current local dataset and Neon connection work.
+- No database, migration or installed-dependency failure blocks starting local
+  Day 2 backend work. LLM selection remains DEFERRED to Day 4 and is not a Day 2
+  blocker.
+
 ## AI usage log
 
+- 2026-12-21: Codex assisted with the FastAPI/React/Vite/Tailwind foundation, environment settings, MCP dependency verification and synchronous SQLAlchemy/Neon connection setup; these steps did not implement commerce services, MCP tools or an agent.
 - 2026-12-21: Codex generated the 13 SQLAlchemy models, initial Alembic migration, schema notes, and rollback-based constraint tests from the project plan and inspected dataset fields.
+- 2026-12-21: Codex generated the validated, transactional catalogue importer, city-coordinate lookup and import safety tests; raw descriptions were treated only as data and omitted from reports.
+- 2026-12-21: Codex audited Day 1 with HTTP, test, build, dependency, Git-history secret-scan and live Neon/import checks, and updated this setup guide and readiness report. Audit helpers stayed in ignored scratch storage; no application features were added, no secrets were printed, and no commit or push was made during the review.
+- 2026-12-21: Codex generated register/login routes, Argon2 password hashing, expiring JWT issuance, a shared token-to-user resolver, production signing-secret checks and rollback-isolated authentication tests, reusing the existing user schema and database sessions. MCP transport, eval tokens and commerce services were not implemented in this step.
