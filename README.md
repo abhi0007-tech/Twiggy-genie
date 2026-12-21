@@ -3,8 +3,9 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 
 ## Day 1: project foundation
 
-The current implementation includes FastAPI health and authentication endpoints,
-a minimal React frontend, the initial 13-table database schema and a validated catalogue importer.
+The current implementation includes FastAPI health, authentication, profile and
+address endpoints, a minimal React frontend, the initial 13-table database schema
+and a validated catalogue importer.
 Commerce services, MCP HTTP transport/authentication and the agent remain
 unimplemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/Plan.md.md) for later work.
@@ -131,6 +132,59 @@ Neon test skipped; the full backend run with `--run-neon` passed all 151 tests
 with warnings treated as errors. `pip check` passed. Every development-table
 count/checksum matched before and after testing, and raw files were unchanged.
 MCP HTTP integration and the frontend build are NOT VERIFIED for this step.
+
+## Profiles and addresses
+
+All routes below require `Authorization: Bearer <access_token>` and use the
+existing user, profile and address tables. No migration or new dependency is
+needed. User identity comes only from the verified token; body fields such as
+`user_id` and all query parameters are rejected.
+
+| Method | Route | Behaviour |
+| --- | --- | --- |
+| GET | `/api/profile` | Read the current user's profile; 404 until one is saved. |
+| PUT | `/api/profile` | Create or replace the current user's profile. |
+| GET | `/api/addresses` | List only the current user's addresses. |
+| POST | `/api/addresses` | Add an address; returns 201. |
+| PUT | `/api/addresses/{address_id}` | Replace an owned address. |
+| DELETE | `/api/addresses/{address_id}` | Delete an owned address; returns 204. |
+
+Profile PUT requires `diet` (`veg`, `jain`, `eggetarian`, `nonveg`), with
+`allergens` as a list of nonblank strings and optional `default_budget` as a
+nonnegative amount with at most two decimal places. Omitted allergens become an
+empty list and omitted budget becomes null. Unknown allergen tags are retained
+for the plan's later unverified-allergen guardrails.
+
+Address POST/PUT requires `city`: exactly `Bengaluru`, `Mumbai`, `Delhi`,
+`Hyderabad`, `Pune` or `Chennai`. Optional fields are `label` (default `Default`),
+`address_line`, `lat` and `lng`. Latitude/longitude must be within geographic
+ranges and have at most six decimal places. Each missing/null coordinate uses
+that city's average over all restaurants, including closed ones, rounded to the
+existing six-decimal storage precision. Supplied coordinates, including zero,
+are preserved. If defaults are unavailable, the request returns 503 instead of
+guessing; explicit coordinates still work for a supported city.
+
+PUT replaces the full resource: omitted optional fields reset to their defaults.
+Changing city without coordinates uses the new city's defaults. Another user's
+address and an unknown address both return 404 for update/delete. A saved
+confirmation referencing an owned address prevents its deletion with 409.
+Profile/address writes do not change carts, confirmations or historical orders.
+
+Validation tests run locally; API/isolation tests are opt-in development Neon
+tests. They create synthetic users and wrap route commits in savepoints under
+an outer rollback. Delete tests target only addresses created by that test.
+
+```powershell
+New-Item -ItemType Directory -Force .cache | Out-Null
+$testTemp = Join-Path (Get-Location).Path ('.cache/pytest-profile-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_profile.py --run-neon -q -W error --tb=short --basetemp $testTemp
+```
+
+Verified for this step: 48 local tests passed with 12 Neon cases skipped in the
+local-only run. The full backend suite with Neon enabled passed all 211 tests
+with warnings treated as errors. `pip check` and the changed-file secret scan
+passed. All development-table counts/checksums and original raw files remained
+unchanged. Frontend build and MCP HTTP integration are NOT VERIFIED for this step.
 
 ## PostgreSQL connection
 
@@ -348,3 +402,4 @@ separate from local runtime verification.
 - 2026-12-21: Codex generated the validated, transactional catalogue importer, city-coordinate lookup and import safety tests; raw descriptions were treated only as data and omitted from reports.
 - 2026-12-21: Codex audited Day 1 with HTTP, test, build, dependency, Git-history secret-scan and live Neon/import checks, and updated this setup guide and readiness report. Audit helpers stayed in ignored scratch storage; no application features were added, no secrets were printed, and no commit or push was made during the review.
 - 2026-12-21: Codex generated register/login routes, Argon2 password hashing, expiring JWT issuance, a shared token-to-user resolver, production signing-secret checks and rollback-isolated authentication tests, reusing the existing user schema and database sessions. MCP transport, eval tokens and commerce services were not implemented in this step.
+- 2026-12-21: Codex generated token-scoped profile and address APIs, validation for the four diets and six dataset cities, city-average coordinate fallback and rollback-isolated validation/ownership tests, reusing the existing schema, authentication dependency and coordinate helper.
