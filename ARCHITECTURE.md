@@ -16,13 +16,22 @@ provides the browser interface.
   no profile/address migration or additional table is needed.
 - `backend/api/eval.py` and `backend/schemas/eval.py`: exact four-field eval input,
   atomic passwordless user/profile/default-address creation and seven-day tokens.
+- `backend/api/catalogue.py`, `backend/schemas/catalogue.py` and
+  `backend/services/catalogue.py`: authenticated, address-city-scoped search and
+  full menus, using persisted profile guardrails and bounded validated filters.
+  Restaurant descriptions are neither selected nor serialized. Earliest saved
+  address is the deterministic default when no owned address ID is selected.
+- `backend/services/delivery.py`: Haversine distance and dish preparation plus
+  travel time at 25 km/h. Optional catalogue hours checks use Indian local time;
+  a false `is_open` flag always closes the restaurant.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile` output.
   FastAPI owns its session-manager lifespan. Only that tool is registered.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
-  Search/cart integration and budget checks remain for later steps.
+  Search/menu integration is implemented; cart integration and budget checks
+  remain for later steps.
 - `backend/auth.py`: Argon2id password hashing, 30-minute HS256 JWTs, a shared
   token-to-user resolver for REST/MCP and a REST bearer dependency. Eval issuance
   reuses the signer with a seven-day lifetime. No temporary token fallback exists.
@@ -64,10 +73,10 @@ schemas are implemented alongside the existing models:
 
 | Package | Intended responsibility |
 | --- | --- |
-| `api` | Authentication, profile, address and eval-token routes; future commerce routes |
+| `api` | Authentication, profile, address, eval-token, search and menu routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address/eval schemas; future commerce schemas |
-| `services` | Commerce business logic |
+| `schemas` | Authentication/profile/address/eval/catalogue schemas; future cart/order schemas |
+| `services` | Catalogue search, menus, availability and delivery-time calculations |
 | `guardrails` | Dietary, allergen, and budget checks |
 | `mcp_server` | JWT-authenticated HTTP server and get_user_profile; future commerce tools |
 | `agent` | LangGraph agent workflows |
@@ -78,7 +87,7 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Commerce MCP tools, agent workflows, and commerce business logic remain
+Commerce MCP tools, agent workflows, and cart/order business logic remain
 unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes

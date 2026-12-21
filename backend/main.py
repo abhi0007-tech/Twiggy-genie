@@ -7,11 +7,13 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from backend.api.auth import router as auth_router
+from backend.api.catalogue import router as catalogue_router
 from backend.api.eval import router as eval_router
 from backend.api.profile import router as profile_router
 from backend.auth import signing_key
 from backend.config import Settings
 from backend.mcp_server.server import create_mcp_server
+from backend.services.catalogue import CatalogueError
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -41,7 +43,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         errors = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
         return JSONResponse(status_code=422, content={"detail": errors})
 
+    @app.exception_handler(CatalogueError)
+    async def catalogue_error(_request, error: CatalogueError):
+        return JSONResponse(status_code=error.status_code,
+                            content={"detail": {"code": error.code, "message": str(error)}})
+
     app.include_router(auth_router)
+    app.include_router(catalogue_router)
     app.include_router(profile_router)
     app.include_router(eval_router)
 

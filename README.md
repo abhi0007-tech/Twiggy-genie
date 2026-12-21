@@ -6,7 +6,8 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 The current implementation includes FastAPI health, authentication, profile,
 address and eval-token endpoints, authenticated MCP with `get_user_profile`, a
 minimal React frontend, the initial 13-table database schema and a validated
-catalogue importer. Commerce services and the agent remain unimplemented.
+catalogue importer, diet/allergen rules and restaurant search/menu services.
+Cart/order services and the agent remain unimplemented.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/PLAN.md) for later work.
 
@@ -72,6 +73,7 @@ development. Production requires `JWT_SECRET` as described below.
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4. |
 | `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep local defaults for local use. For hosting, set the public MCP URL and explicitly allow its Host and permitted browser origins. |
 | `FRONTEND_URL`, `APP_ENV` | Keep the local defaults unless changing the frontend URL or application environment. |
+| `CHECK_OPENING_HOURS` | Defaults to `false`. Set `true` to additionally enforce restaurant hours in Indian local time. A false catalogue `is_open` flag always closes a restaurant. |
 
 MCP host and origin lists use JSON arrays, as shown in `.env.example`.
 Database URLs, JWT secrets, API keys, and development tokens use `SecretStr`
@@ -273,7 +275,7 @@ checked against dish names because the catalogue has no fish tag. Unknown
 allergens such as sesame block dishes naming them and leave all others
 unverified. A definite diet/allergen block takes precedence over unverified.
 Original catalogue values and user inputs are not modified. These functions
-are not wired to search/cart endpoints in this step.
+are used by restaurant search and menus; cart integration remains for a later step.
 
 `backend/tests/test_guardrails.py` covers the diet/type/flag matrix, each alias,
 all known-tag pairs, fish names, unknown allergens and mixed restrictions.
@@ -288,6 +290,60 @@ fish blocked 93 dishes and seafood blocked 284; sesame left all 3,000 unverified
 and none eligible. Existing development-table counts/checksums and raw files
 were unchanged. These are diet/allergen results, independent of city,
 restaurant availability, budget or future commerce checks.
+
+## Restaurant search and menus
+
+Both endpoints require a bearer token, a saved profile and a saved address:
+
+| Method | Endpoint | Result |
+| --- | --- | --- |
+| GET | `/api/restaurants/search` | Matching dishes with restaurant, price, delivery minutes and `safety.status`/`safety.reason_code`. |
+| GET | `/api/restaurants/{restaurant_id}/menu` | Every dish with its dietary safety result, plus restaurant availability. |
+
+Supply `address_id` to select an address owned by the token's user. Without it,
+the earliest saved address is used, ordered by `created_at`, then ID; the schema
+has no separate default-address flag. The address supplies both the city and
+coordinates. Foreign and nonexistent address IDs return the same 404. Missing
+profiles/addresses return `PROFILE_REQUIRED`/`ADDRESS_REQUIRED`. Menus from
+another city return HTTP 409 with `detail.code` equal to `CITY_MISMATCH`.
+No endpoint accepts a city or user ID override.
+
+Search query parameters:
+
+| Parameter | Behavior |
+| --- | --- |
+| `text` | Literal, case-insensitive substring of dish or restaurant name. |
+| `cuisine` | Literal, case-insensitive cuisine substring. |
+| `veg` | `true` adds a veg-only restriction; `false` (default) adds none. Saved diet/allergen rules always apply. |
+| `max_price` | Inclusive per-dish price ceiling; zero is valid. |
+| `min_rating` | Inclusive restaurant rating minimum, from 0 to 5. |
+| `spice_min`, `spice_max` | Inclusive range from 0 to 5; defaults include spice 0. |
+| `max_delivery_minutes` | Positive delivery-time ceiling, compared using unrounded minutes. |
+| `limit` | Default 20; allowed range 1–100. Applied after all safety/availability/ETA exclusions. |
+
+Results are ordered by restaurant ID and then dish ID. Search excludes blocked
+dishes and closed restaurants, while retaining unverified dishes as unverified.
+Menus retain all dishes, including blocked ones; `restaurant.is_open` separately
+reports availability even for a closed restaurant's menu. Restaurant descriptions
+are excluded from database reads and response schemas.
+
+Delivery minutes equal dish preparation minutes plus Haversine distance in
+kilometres multiplied by `60 / 25`, using the selected address and a mean Earth
+radius of 6,371.0088 km. Values are returned as numeric minutes without rounding.
+`CHECK_OPENING_HOURS=false` uses the catalogue `is_open` flag. When enabled, hours
+use UTC+05:30, include opening time and exclude closing time, and support ranges
+crossing midnight such as 18:00–02:00. Invalid hour ranges fail closed when the
+check is enabled.
+
+Verification for this step: **451 backend tests passed**, including 62 new
+catalogue cases covering every filter, deterministic limits, Haversine/ETA
+boundaries, guardrail results, default/selected/foreign addresses, another city,
+closed restaurants, overnight hours and all eight flagged restaurant IDs.
+Captured SQL and response checks verified that descriptions were excluded.
+Live Neon writes used synthetic fixtures inside rollback transactions; all
+existing development-table counts/checksums and raw files remained unchanged.
+Changed-file secret scans and whitespace checks passed. Frontend build and
+deployment are NOT VERIFIED for this step.
 
 ## PostgreSQL connection
 
@@ -511,3 +567,4 @@ separate from local runtime verification.
 - 2026-12-21: Codex generated atomic eval-user/profile/address creation with seven-day JWTs, connected Streamable HTTP MCP and the typed get_user_profile tool to the existing JWT resolver, removed obsolete development-token settings/assignments, and added rollback-isolated REST/MCP HTTP validation and user-isolation tests. No commerce tools or agent workflows were added.
 - 2026-12-21: Codex diagnosed the historical MCP 404, added fresh-server HTTP path/auth/Host/health regression checks and concurrent user-isolation tests, reran all backend tests and the frontend build, updated the Day 1 MCP result, and renamed the unchanged plan to docs/PLAN.md with updated references.
 - 2026-12-21: Codex generated pure diet/allergen guardrail functions, explicit allergy-word normalization, conservative unknown-allergen decisions, unit tests and read-only whole-catalogue checks. No database schema, API endpoints or LLM workflows were added in this step.
+- 2026-12-21: Codex generated address-scoped restaurant search and full-menu services/REST routes, reusable Haversine delivery-time calculations, optional opening-hours checks and rollback-isolated filter, ownership, availability and injected-restaurant tests. Existing guardrails were reused; no MCP tools, cart/order operations or schema changes were added.

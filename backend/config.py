@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     ]
     frontend_url: str = "http://localhost:5173"
     app_env: str = "development"
+    check_opening_hours: bool = False
 
     # Retain the original comma-separated CORS override for existing setups.
     cors_origins: str | None = None
