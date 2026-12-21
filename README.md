@@ -49,7 +49,7 @@ No database, API keys, or external services are required to start the app.
 
 | Variables | What to fill in |
 | --- | --- |
-| `DATABASE_URL` | Leave blank now; set your connection URL when persistence is implemented. |
+| `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. It is optional for `/health`. |
 | `JWT_SECRET` | Leave blank now; supply a strong random secret when authentication is implemented. |
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank now; set the selected provider, model, and API key when the agent is implemented. |
 | `DEV_MCP_TOKEN_1`, `DEV_MCP_TOKEN_2` | Leave blank now; supply separate random development tokens when MCP token checks are implemented. |
@@ -64,6 +64,37 @@ Do not log raw environment variables or extracted secret values.
 `FRONTEND_URL` determines HTTP CORS origins. The default also allows
 `http://127.0.0.1:5173`. The existing comma-separated `CORS_ORIGINS` setting
 remains available as an explicit override.
+
+## PostgreSQL connection
+
+Set `DATABASE_URL` privately in the root `.env` or environment to the connection
+URL from Neon, including its TLS query parameters such as `sslmode=require`.
+`backend/database.py` changes only `postgresql://` to `postgresql+psycopg://`;
+the username, encoded password, hostname, database, and query parameters are
+preserved. An existing `postgresql+psycopg://` URL also works.
+
+The synchronous SQLAlchemy engine uses psycopg, `pool_pre_ping`, and a 10-second
+connection timeout. The engine and session factory are cached and created only
+on first database use. `Base` is the shared declarative base and currently has
+no tables. Future routes can use `Depends(get_db)` with
+`from backend.database import get_db`; this dependency always closes the session
+and does not automatically commit. Missing or malformed URLs raise a clear
+`DatabaseConfigurationError` with connection details hidden.
+
+Alembic is configured through `alembic.ini` and `backend/migrations/`, using the
+same settings and base metadata. The versions directory is empty. App startup
+does not connect, create tables, or run migrations. No migrations have been
+generated or applied.
+
+Run the read-only Neon test explicitly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_neon.py --run-neon -q --tb=no
+```
+
+This test requires a Neon hostname, executes `SELECT 1`, closes its connection,
+and disposes its engine. Connection failures are reported without driver details
+that could expose credentials. The ordinary test suite skips this live test.
 
 ## Frontend
 
@@ -90,7 +121,8 @@ npm.cmd --prefix frontend run build
 ```
 
 The frontend production build is generated in `frontend/dist/` (ignored by Git).
-Backend tests isolate configuration from the real `.env` and shell settings;
-configuration tests use temporary files and synthetic values only.
+Local backend tests isolate configuration from the real `.env` and shell settings;
+configuration tests use temporary files and synthetic values only. Only the
+explicitly enabled `--run-neon` test uses the real database configuration.
 On macOS/Linux, use `.venv/bin/python` in place of the Windows Python path
 and `npm` in place of `npm.cmd`.

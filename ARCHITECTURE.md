@@ -9,7 +9,11 @@ provides the browser interface.
 - `backend/main.py`: FastAPI application, development CORS, and `GET /health`.
 - `backend/config.py`: typed configuration from environment variables and the
   root `.env`, with optional secrets and local non-secret defaults.
-- `backend/tests/`: isolated settings, health contract, and development CORS tests.
+- `backend/database.py`: lazy synchronous SQLAlchemy/psycopg engine, session
+  factory, shared declarative base, and closing FastAPI session dependency.
+- `backend/migrations/` and `alembic.ini`: Alembic environment with no revisions.
+- `backend/tests/`: isolated settings, database, health, CORS, and dependency
+  tests, plus an opt-in read-only Neon connection test.
 - `frontend/`: React with JavaScript, Vite, and Tailwind CSS through its Vite plugin.
 
 The frontend development server uses port 5173 and the backend uses port 8000.
@@ -17,7 +21,8 @@ Only `http://localhost:5173` and `http://127.0.0.1:5173` are allowed by default
 for cross-origin GET requests. `FRONTEND_URL` changes the frontend origin;
 the existing `CORS_ORIGINS` override remains supported. Environment variables
 take precedence over the root `.env`. Loading configuration does not connect
-to databases, call an LLM, or enable MCP access checks.
+to databases, call an LLM, or enable MCP access checks. Database connections
+are opened only when used. App startup does not create tables or run migrations.
 
 ## Reserved modules
 
@@ -40,8 +45,8 @@ describe future work, not implemented functionality:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Authentication, persistence, MCP tools, agent workflows, and business logic
-are outside this initialization step. MCP, LangChain MCP adapters, and LangGraph
+Authentication, database models/tables, MCP tools, agent workflows, and business
+logic are outside this step. MCP, LangChain MCP adapters, and LangGraph
 dependencies are installed and pinned; the corresponding modules remain empty.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.
