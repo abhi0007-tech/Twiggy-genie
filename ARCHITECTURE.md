@@ -41,5 +41,7 @@ describe future work, not implemented functionality:
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
 Authentication, persistence, MCP tools, agent workflows, and business logic
-are outside this initialization step. MCP and LangGraph dependencies will be
-added when those modules are implemented.
+are outside this initialization step. MCP, LangChain MCP adapters, and LangGraph
+dependencies are installed and pinned; the corresponding modules remain empty.
+See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
+and integration notes.
