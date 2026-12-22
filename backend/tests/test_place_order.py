@@ -14,7 +14,6 @@ from backend.schemas.checkout import PlaceOrderRequest
 from backend.services import checkout
 from backend.services.cart import CartError, command
 from backend.tests.test_cart import cart_context, saved_state  # noqa: F401
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 from backend.tests.test_preview import confirmations, preview
 
 

@@ -17,44 +17,7 @@ from backend.tests.test_schema import EXPECTED_TABLES
 pytestmark = pytest.mark.neon
 
 
-@pytest.fixture(scope="module")
-def schema_engine(request):
-    if not request.config.getoption("--run-neon"):
-        pytest.skip("Use --run-neon for development database constraint tests.")
-    engine = None
-    failure = None
-    try:
-        settings = Settings()
-        if settings.app_env != "development":
-            failure = "Constraint tests require APP_ENV=development."
-        elif not get_database_url(settings).host.lower().endswith(".neon.tech"):
-            failure = "Constraint tests require a Neon hostname. Connection details are hidden."
-        else:
-            engine = create_database_engine(settings)
-            with engine.connect() as connection:
-                if not EXPECTED_TABLES.issubset(inspect(connection).get_table_names()):
-                    failure = "Apply the reviewed initial migration before running constraint tests."
-    except Exception:
-        failure = "Cannot connect to the development database; connection details are hidden."
-    if failure:
-        if engine is not None:
-            engine.dispose()
-        pytest.fail(failure, pytrace=False)
-    try:
-        yield engine
-    finally:
-        engine.dispose()
-
-
-@pytest.fixture
-def db(schema_engine):
-    # Every test owns an outer transaction. Even successful writes are rolled back.
-    with schema_engine.connect() as connection:
-        transaction = connection.begin()
-        try:
-            yield connection
-        finally:
-            transaction.rollback()
+# schema_engine and db are session-wide fixtures in conftest.py.
 
 
 def insert(db, model, **values):

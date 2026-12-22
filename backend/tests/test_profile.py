@@ -12,7 +12,6 @@ from backend.config import Settings
 from backend.models import Address, Cart, OrderConfirmation, Restaurant, User, UserProfile
 from backend.schemas.profile import AddressWrite, DatasetCity, ProfileWrite
 from backend.tests.test_auth import auth_context
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 @pytest.mark.parametrize("diet", ["veg", "jain", "eggetarian", "nonveg"])

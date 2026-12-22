@@ -5,7 +5,6 @@ from sqlalchemy import select
 
 from backend.guardrails import assess_dish
 from backend.models import Dish
-from backend.tests.test_neon_constraints import schema_engine  # noqa: F401
 
 
 pytestmark = pytest.mark.neon

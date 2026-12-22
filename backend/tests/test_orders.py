@@ -13,7 +13,6 @@ from backend.schemas.orders import OrderRequest
 from backend.services.orders import OrderError, OrderService
 from backend.simulator.orders import TIMELINE, due_transitions, estimated_delivery_at
 from backend.tests.test_cart import cart_context  # noqa: F401
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 from backend.tests.test_place_order import place, prepare
 from backend.tests.test_preview import preview
 

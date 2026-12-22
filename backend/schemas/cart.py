@@ -28,6 +28,16 @@ class UpdateCartConstraints(CartLimits):
         return self
 
 
+class RelaxCartLimits(CartLimits):
+    """Application-only, after the user approved: a set field raises it; null removes it."""
+
+    @model_validator(mode="after")
+    def require_a_change(self):
+        if not self.model_fields_set:
+            raise ValueError("Name the budget or delivery-time limit to change.")
+        return self
+
+
 class AddCartItem(CartLimits):
     dish_id: DishID
     quantity: Quantity

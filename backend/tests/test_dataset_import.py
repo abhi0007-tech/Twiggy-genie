@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from backend.locations import get_city_default_coordinates
 from backend.models import Restaurant
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401 -- reuse rollback fixtures
 from data.seed import import_dataset as seed
 
 

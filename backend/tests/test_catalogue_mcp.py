@@ -17,7 +17,6 @@ from backend.models import Dish, Restaurant
 from backend.schemas.catalogue import MenuResponse, SearchFilters, SearchResponse
 from backend.services.catalogue import CatalogueError
 from backend.tests.test_eval_mcp import EXPECTED_MCP_TOOLS, bearer, create_eval, eval_app, serve_http  # noqa: F401
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 @pytest.fixture
@@ -128,8 +127,24 @@ async def invoke(tool, arguments):
     return await tool.ainvoke({"name": tool.name, "args": arguments, "id": uuid4().hex, "type": "tool_call"})
 
 
+def failure_detail(message) -> str:
+    """The fixed error code and message of a failed tool call, plus recent server exceptions."""
+    from backend.tests.test_eval_mcp import SERVER_EXCEPTIONS
+
+    content = message.content if isinstance(message.content, str) else "".join(
+        part.get("text", "") for part in message.content if isinstance(part, dict))
+    try:
+        error = json.loads(content).get("error") or {}
+        detail = f"{message.name} failed: {error.get('code')}: {error.get('message')}"
+    except (ValueError, AttributeError):
+        detail = f"{message.name} failed: {content[:300]}"
+    if SERVER_EXCEPTIONS:
+        detail += f"; server exceptions: {SERVER_EXCEPTIONS[-3:]}"
+    return detail
+
+
 def success_payload(message, response_model):
-    assert message.status == "success"
+    assert message.status == "success", failure_detail(message)
     result = ToolResponse[response_model].model_validate(message.artifact["structured_content"])
     assert result.error is None
     assert "description" not in json.dumps(message.artifact).casefold()

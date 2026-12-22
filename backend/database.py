@@ -42,7 +42,8 @@ def get_database_url(settings: Settings) -> URL:
         ) from None
 
 
-def create_database_engine(settings: Settings) -> Engine:
+def create_database_engine(settings: Settings, **pool_options) -> Engine:
+    """Build the engine. `pool_options` (e.g. pool_size) are for tests; the app passes none."""
     url = get_database_url(settings)
     try:
         return create_engine(
@@ -50,6 +51,7 @@ def create_database_engine(settings: Settings) -> Engine:
             pool_pre_ping=True,
             hide_parameters=True,
             connect_args={"connect_timeout": 10},
+            **pool_options,
         )
     except (ArgumentError, TypeError, ValueError):
         raise DatabaseConfigurationError(

@@ -13,7 +13,6 @@ from backend.config import Settings
 from backend.models import Address, Cart, CartItem, Conversation, Dish, Restaurant, User, UserProfile
 from backend.schemas.cart import AddCartItem, UpdateCartConstraints
 from backend.services.cart import CartError, CartService, command
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 @pytest.mark.parametrize("quantity", [0, -1, True, False, 1.5, 1.0, "2", None, 2147483648])

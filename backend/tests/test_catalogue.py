@@ -15,7 +15,6 @@ from backend.schemas.catalogue import SearchFilters
 from backend.services import catalogue
 from backend.services.delivery import delivery_minutes, haversine_km
 from backend.tests.test_auth import auth_context
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 SEARCH = "/api/restaurants/search"

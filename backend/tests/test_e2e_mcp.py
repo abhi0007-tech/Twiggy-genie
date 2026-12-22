@@ -23,7 +23,6 @@ from backend.schemas.orders import OrderRead, OrdersRead
 from backend.services import checkout as checkout_service
 from backend.tests.test_catalogue_mcp import adapter_client, invoke, success_payload
 from backend.tests.test_eval_mcp import EXPECTED_MCP_TOOLS, create_eval, eval_app, serve_http  # noqa: F401
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 pytestmark = pytest.mark.neon

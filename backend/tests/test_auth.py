@@ -20,7 +20,6 @@ from backend.config import Settings
 from backend.database import get_db
 from backend.models import User
 from backend.schemas.auth import UserRead
-from backend.tests.test_neon_constraints import schema_engine  # noqa: F401
 
 
 PASSWORD = "Synthetic password for tests only"

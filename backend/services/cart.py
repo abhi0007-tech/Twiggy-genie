@@ -17,7 +17,7 @@ from backend.config import Settings
 from backend.guardrails import assess_dish
 from backend.models import Cart, CartItem, Conversation, Dish, Restaurant, User, UserProfile
 from backend.schemas.cart import (
-    AddCartItem, CartItemRead, CartRead, RemoveCartItem, ReplaceCartItem,
+    AddCartItem, CartItemRead, CartRead, RelaxCartLimits, RemoveCartItem, ReplaceCartItem,
     UpdateCartConstraints, UpdateCartItem,
 )
 from backend.services.catalogue import CatalogueError, RESTAURANT_FIELDS, restaurant_is_open, user_context
@@ -43,6 +43,7 @@ def reject(code: str) -> None:
         "DIET_VIOLATION": "A cart dish conflicts with your diet.",
         "ALLERGEN_VIOLATION": "A cart dish conflicts with your allergies.",
         "LIMIT_LOOSENING_NOT_ALLOWED": "Cart limits can only be tightened by this operation.",
+        "INVALID_LIMIT_CHANGE": "Only raising or removing a limit is allowed here; tighten with update_cart_constraints.",
         "BUDGET_EXCEEDED": "The cart exceeds the hard budget limit.",
         "ETA_EXCEEDED": "The cart exceeds the delivery-time limit.",
     }
@@ -265,6 +266,42 @@ class CartService:
                                               restaurant_id=cart.restaurant_id, quantity=quantity))
             self.session.flush()
             return result.model_copy(update={"id": cart.id, "version": cart.version})
+
+    def relax_limits(self, data: RelaxCartLimits | dict) -> CartRead:
+        """Application-only: raise or remove a request limit after a trusted user approval.
+
+        Never dispatch this from MCP, a model tool or a tool-supplied approval flag.
+        The caller verifies the approval. Tightening is refused here (use
+        update_constraints, which rechecks the cart). A change bumps the cart version,
+        so any earlier preview becomes stale.
+        """
+        data = command(RelaxCartLimits, data)
+        with self.session.begin_nested():
+            user, cart = self._cart(lock=True)
+            context = self._context(user)
+            if cart is None:
+                cart = Cart(user_id=user.id, version=0)
+                self.session.add(cart)
+                self.session.flush()
+            changed = False
+            for field, source_field in (("budget_limit", "budget_source"), ("eta_limit_minutes", "eta_source")):
+                if field not in data.model_fields_set:
+                    continue
+                requested, previous = getattr(data, field), getattr(cart, field)
+                if requested is not None and previous is not None and requested < previous:
+                    reject("INVALID_LIMIT_CHANGE")
+                if requested != previous or (field == "budget_limit" and requested is not None
+                                             and not cart.budget_strict):
+                    changed = True
+                setattr(cart, field, requested)
+                setattr(cart, source_field, "request" if requested is not None else None)
+                if field == "budget_limit":
+                    cart.budget_strict = requested is not None
+            if changed:
+                cart.version += 1
+            self.session.flush()
+            return self._describe(cart, {key: row.quantity for key, row in self._items(cart).items()},
+                                  context, strict=False)
 
     def clear_cart(self) -> CartRead:
         """Application-only clear, after a trusted Confirm click (Day 4).

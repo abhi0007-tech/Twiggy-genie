@@ -8,6 +8,7 @@ from threading import Lock, Thread
 import time
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 import httpx
 import jwt
@@ -22,7 +23,7 @@ import uvicorn
 from backend.config import Settings
 from backend.database import get_db
 from backend.models import Address, Restaurant, User, UserProfile
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
+from backend.services.catalogue import CatalogueError
 
 
 EVAL_INPUT = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
@@ -83,6 +84,18 @@ def test_legacy_mcp_tokens_are_removed_and_not_accepted(monkeypatch):
             assert response.headers["www-authenticate"].startswith("Bearer")
 
 
+# Unexpected exceptions behind a tool's INTERNAL_ERROR, recorded by the test server:
+# exception class and PostgreSQL SQLSTATE only, never messages, hosts or values.
+SERVER_EXCEPTIONS: list[str] = []
+
+
+def describe_exception(error: BaseException) -> str:
+    original = getattr(error, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None) or getattr(error, "code", None)
+    name = type(error).__name__ + (f"({type(original).__name__})" if original is not None else "")
+    return f"{name} sqlstate={sqlstate}" if sqlstate else name
+
+
 @pytest.fixture
 def eval_app(db, monkeypatch):
     from backend.main import create_app
@@ -98,7 +111,12 @@ def eval_app(db, monkeypatch):
         # initialize notifications that can overlap a subsequent HTTP request.
         with lock:
             with Session(bind=db, join_transaction_mode="create_savepoint", expire_on_commit=False) as session:
-                yield session
+                try:
+                    yield session
+                except Exception as error:
+                    if not isinstance(error, (CatalogueError, HTTPException)):
+                        SERVER_EXCEPTIONS.append(describe_exception(error))
+                    raise
 
     def override_db():
         with session_scope() as session:

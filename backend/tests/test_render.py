@@ -7,7 +7,6 @@ import pytest
 from backend.config import Settings
 from backend.database import DatabaseConfigurationError
 from backend.tests.test_eval_mcp import eval_app, serve_http  # noqa: F401
-from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 from mcp.types import LATEST_PROTOCOL_VERSION
 from scripts import smoke_live
 

@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import HTTPException
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -24,9 +25,15 @@ from backend.schemas.checkout import OrderPlaced, OrderPreview, PlaceOrderReques
 from backend.schemas.orders import OrderRead, OrderRequest, OrdersRead
 from backend.schemas.profile import ProfileRead
 from backend.services import catalogue, checkout
-from backend.services.cart import CartError, CartService
+from backend.services.cart import CartService
 from backend.services.orders import OrderService
 
+
+# Trusted application clients (the Genie agent) name the active conversation here,
+# never in tool arguments the model fills. Services check that the token's user owns
+# it and add its chat allergies; it can only add restrictions. Absent = no conversation.
+CONVERSATION_HEADER = "x-twiggy-conversation"
+INVALID_CONVERSATION = object()
 
 CATALOGUE_OUTPUTS = {"search_restaurants": ToolResponse[SearchResponse], "get_menu": ToolResponse[MenuResponse]}
 CART_INPUTS = {
@@ -104,6 +111,25 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         ),
     )
 
+    def conversation_header():
+        """The active conversation from the HTTP request, read in the tool's own context."""
+        try:
+            request = mcp.get_context().request_context.request
+        except (LookupError, ValueError):
+            return None
+        value = request.headers.get(CONVERSATION_HEADER) if request is not None else None
+        if value is None:
+            return None
+        try:
+            return UUID(value)
+        except ValueError:
+            return INVALID_CONVERSATION
+
+    def conversation_kwargs(conversation):
+        if conversation is INVALID_CONVERSATION:
+            raise catalogue.CatalogueError("CONVERSATION_NOT_FOUND", "Conversation not found.")
+        return {} if conversation is None else {"conversation_id": conversation}
+
     def read_profile(token: str) -> ProfileRead:
         with get_session_factory()() as session:
             user = resolve_current_user(token, session, settings)
@@ -121,15 +147,17 @@ def create_mcp_server(settings: Settings) -> FastMCP:
             message = "Profile not found." if error.status_code == 404 else "Authentication required."
             raise ToolError(message) from None
 
-    def read_catalogue(token: str | None, request: SearchFilters | MenuRequest):
+    def read_catalogue(token: str | None, request: SearchFilters | MenuRequest, conversation=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            extra = conversation_kwargs(conversation)
             with get_session_factory()() as session:
                 user = resolve_current_user(token, session, settings)
                 if isinstance(request, SearchFilters):
-                    return catalogue.search_restaurants(session, user.id, request, settings)
-                return catalogue.get_menu(session, user.id, request.restaurant_id, settings, request.address_id)
+                    return catalogue.search_restaurants(session, user.id, request, settings, **extra)
+                return catalogue.get_menu(session, user.id, request.restaurant_id, settings, request.address_id,
+                                          **extra)
         except catalogue.CatalogueError as error:
             return ToolRejection(code=error.code, message=str(error))
         except HTTPException:
@@ -153,7 +181,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         in data; a rejection has isError=true and error.code. Descriptions are omitted.
         """
         access = get_access_token()
-        outcome = await run_in_threadpool(read_catalogue, access.token if access else None, filters)
+        outcome = await run_in_threadpool(read_catalogue, access.token if access else None, filters,
+                                          conversation_header())
         response = (ToolResponse[SearchResponse](error=outcome) if isinstance(outcome, ToolRejection)
                     else ToolResponse[SearchResponse](data=outcome))
         return response.as_mcp()
@@ -173,17 +202,19 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         and error.code. Restaurant descriptions are never included.
         """
         access = get_access_token()
-        outcome = await run_in_threadpool(read_catalogue, access.token if access else None, request)
+        outcome = await run_in_threadpool(read_catalogue, access.token if access else None, request,
+                                          conversation_header())
         response = (ToolResponse[MenuResponse](error=outcome) if isinstance(outcome, ToolRejection)
                     else ToolResponse[MenuResponse](data=outcome))
         return response.as_mcp()
 
-    def execute_cart(token: str | None, operation: str, request):
+    def execute_cart(token: str | None, operation: str, request, conversation=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            extra = conversation_kwargs(conversation)
             with get_session_factory()() as session:
-                service = CartService(session, token, settings)
+                service = CartService(session, token, settings, **extra)
                 # Operations are chosen by application code, never a tool argument.
                 # In particular, the real clear function is deliberately absent.
                 operations = {
@@ -196,7 +227,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
                 if operation != "view":
                     session.commit()
                 return result
-        except CartError as error:
+        except catalogue.CatalogueError as error:  # CartError and conversation rejections
             return ToolRejection(code=error.code, message=str(error))
         except HTTPException:
             return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
@@ -205,7 +236,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
 
     async def cart_response(operation: str, request=None) -> CallToolResult:
         access = get_access_token()
-        outcome = await run_in_threadpool(execute_cart, access.token if access else None, operation, request)
+        outcome = await run_in_threadpool(execute_cart, access.token if access else None, operation, request,
+                                          conversation_header())
         return (ToolResponse[CartRead](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[CartRead](data=outcome)).as_mcp()
 
@@ -296,17 +328,18 @@ def create_mcp_server(settings: Settings) -> FastMCP:
                     if access else "Authentication required.",
         )).as_mcp()
 
-    def execute_checkout(token: str | None, request: PreviewOrderRequest | PlaceOrderRequest):
+    def execute_checkout(token: str | None, request: PreviewOrderRequest | PlaceOrderRequest, conversation=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            extra = conversation_kwargs(conversation)
             operation, output = ((checkout.place_order, OrderPlaced) if isinstance(request, PlaceOrderRequest)
                                  else (checkout.preview_order, OrderPreview))
             with get_session_factory()() as session:
-                result = output.model_validate(operation(session, token, settings, request))
+                result = output.model_validate(operation(session, token, settings, request, **extra))
                 session.commit()
                 return result
-        except CartError as error:
+        except catalogue.CatalogueError as error:  # CartError and conversation rejections
             return ToolRejection(code=error.code, message=str(error))
         except HTTPException:
             return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
@@ -330,7 +363,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         Success is data; failures have isError=true and a fixed error.code.
         """
         access = get_access_token()
-        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request)
+        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request,
+                                          conversation_header())
         return (ToolResponse[OrderPreview](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[OrderPreview](data=outcome)).as_mcp()
 
@@ -353,7 +387,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         this callable to the LLM. This tool places an order; preview alone does not.
         """
         access = get_access_token()
-        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request)
+        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request,
+                                          conversation_header())
         return (ToolResponse[OrderPlaced](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[OrderPlaced](data=outcome)).as_mcp()
 

@@ -813,6 +813,34 @@ still get temperature 0. Treat one agent pass or failure as a sample, not a
 guarantee. The eval runner (still to be built) will rerun a failing case and
 report it as passes out of tries.
 
+### Agent tool layer
+
+`backend/agent/tools.py` connects Genie to `/mcp` with the user's own token,
+through the LangChain adapter, like any external assistant.
+
+- **Tools the model gets (13):** `search_restaurants`, `get_menu`, `view_cart`,
+  `add_to_cart`, `update_cart_item`, `remove_from_cart`, `replace_cart_item`,
+  `preview_order`, `track_order`, `list_orders`, `get_user_profile`, plus two
+  wrappers:
+  - `tighten_limit` goes through `update_cart_constraints`, which refuses any
+    looser value.
+  - `add_chat_allergy` adds an allergy for this conversation only. It can't
+    remove one.
+- **Never given to the model:** `place_order`, `cancel_order`, `clear_cart`,
+  `update_cart_constraints`, and any way to raise or remove a limit or save to the
+  profile. A call to any other tool name is refused with `TOOL_NOT_AVAILABLE`.
+- **Application code only, after the user approves (`ProtectedActions`):**
+  `place_order` and `cancel_order` run through MCP with the user's token.
+  Clearing the cart and raising or removing a limit (`CartService.relax_limits`)
+  call the services directly. None of them takes an approval argument.
+- **Chat allergies:** they are stored on the conversation. Genie's MCP
+  connection sends the conversation in the `X-Twiggy-Conversation` header, which
+  the application sets and the model can't reach. The catalogue, cart and
+  checkout services add its allergies to every search, menu, cart and preview
+  call, and only for a conversation the token's user owns. Otherwise they return
+  `CONVERSATION_NOT_FOUND`. The header is optional for external clients and can
+  only add restrictions. After an allergy is added, the cart is rechecked and
+  any blocked items are listed.
 
 ## PostgreSQL connection
 
@@ -964,6 +992,8 @@ development Neon checks:
 ```powershell
 .\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short
 ```
+
+The full suite takes about 22 minutes against the Neon database and needs a stable network. The last full run was interrupted by network drops (DNS lookup failures and dropped connections), not test failures.
 
 If Windows denies access to pytest's system temporary directory, pass a fresh
 workspace-local directory with `--basetemp`:
@@ -1235,3 +1265,4 @@ Not blocking, but worth deciding before the agent relies on them:
 - 2026-12-22: Claude Code (Claude Opus 5.5) wrote `backend/tests/test_e2e_mcp.py`: 10 end-to-end tests over real HTTP with the LangChain MCP adapter, fresh eval-token users and no LLM. They cover the happy path through all eight required tools, confirmation attacks, cart changes, acknowledgements, HIGH_VALUE, allergen, diet, closed and other-city dishes, hard limits and loosening, another user's orders, `clear_cart` approval, and description leaks for all eight injected restaurants. All writes roll back. Two first-run failures came from a budget-format difference between `add_to_cart` and `view_cart`; the tests now compare budgets as numbers, and the service was left unchanged. All 10 passed. It also added MCP Inspector steps for the local server. No commit or push.
 - 2026-12-22: Claude Code (Claude Opus 5.5) ran the Day 3 review: 767 backend tests passed with `--run-neon -W error`, the tool list and schemas were checked directly, and gitleaks and a private comparison of the local `.env` values found no secrets in tracked files or history. It extended `scripts/smoke_live.py` and its tests to run the whole MCP order flow (25 passed locally) and updated this README with tool examples, live test-token and MCP Inspector steps, review results and Day 4 blockers. The live smoke and Inspector steps are NOT VERIFIED until deployment. No commit, push or deployment.
 - 2026-12-22: Claude Code (Claude Opus 5.5) connected the agent model: installed `langchain-google-genai` 4.6.1 (pip check clean; mcp, adapter and langgraph pins unchanged), added `backend/agent/model.py` (settings checks, per-call token usage, 429 wait-and-retry with a clear limit error), listed the key's models to find `gemini-3.5-flash-lite`, and made two real calls: one typed test tool call and one call that passed all 15 MCP tool schemas (both accepted). Because that model uses fixed sampling, it no longer sends temperature, and README notes that results vary between runs. All automated tests use a scripted fake model.
+- 2026-12-22: Claude Code (Claude Opus 5.5) built the agent tool layer (`backend/agent/tools.py`): the user's own MCP connection, the 13 model tools including the `tighten_limit` and `add_chat_allergy` wrappers, and the application-only `ProtectedActions`. It added conversation chat allergies to the catalogue, cart and checkout services through a trusted `X-Twiggy-Conversation` header, an application-only `CartService.relax_limits`, and `backend/services/conversations.py`. Nine tests with a scripted fake model and no real calls cover the tool list, tighten-only behaviour, chat-allergy injection, that no model tool creates an order, and descriptions. No commit or push.

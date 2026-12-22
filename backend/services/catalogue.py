@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, load_only
 
 from backend.config import Settings
 from backend.guardrails import assess_dish
-from backend.models import Address, Dish, Restaurant, UserProfile
+from backend.models import Address, Conversation, Dish, Restaurant, UserProfile
 from backend.schemas.catalogue import (
     DishRead, MenuResponse, RestaurantRead, SearchDishRead, SearchFilters, SearchResponse,
 )
@@ -60,6 +60,18 @@ def user_context(session: Session, user_id: UUID, address_id: UUID | None) -> tu
     return profile, address
 
 
+def conversation_allergies(session: Session, user_id: UUID, conversation_id: UUID | None) -> list[str]:
+    """Allergies said in an owned conversation. They only ever add restrictions."""
+    if conversation_id is None:
+        return []
+    conversation = session.scalar(select(Conversation).where(
+        Conversation.id == conversation_id, Conversation.user_id == user_id,
+    ).execution_options(populate_existing=True))
+    if conversation is None:
+        raise CatalogueError("CONVERSATION_NOT_FOUND", "Conversation not found.")
+    return list(conversation.chat_allergies)
+
+
 def restaurant_read(restaurant: Restaurant, settings: Settings, now: datetime | None) -> RestaurantRead:
     return RestaurantRead(id=restaurant.id, name=restaurant.name, city=restaurant.city,
                           cuisine=restaurant.cuisine, rating=restaurant.rating,
@@ -67,7 +79,8 @@ def restaurant_read(restaurant: Restaurant, settings: Settings, now: datetime | 
                                                      settings.check_opening_hours, now))
 
 
-def dish_read(dish: Dish, restaurant: Restaurant, profile: UserProfile, address: Address) -> DishRead:
+def dish_read(dish: Dish, restaurant: Restaurant, profile: UserProfile, address: Address,
+              allergens: list[str] | None = None) -> DishRead:
     return DishRead(
         id=dish.id, name=dish.name, veg_type=dish.veg_type, jain_friendly=dish.jain_friendly,
         allergens=dish.allergens, spice_level=dish.spice_level, price=dish.price,
@@ -76,14 +89,16 @@ def dish_read(dish: Dish, restaurant: Restaurant, profile: UserProfile, address:
                                           float(address.lat), float(address.lng)),
         safety=assess_dish(diet=profile.diet, name=dish.name, veg_type=dish.veg_type,
                            jain_friendly=dish.jain_friendly, dish_allergens=dish.allergens,
-                           user_allergens=profile.allergens),
+                           user_allergens=profile.allergens if allergens is None else allergens),
     )
 
 
 def search_restaurants(session: Session, user_id: UUID, filters: SearchFilters,
-                       settings: Settings, *, now: datetime | None = None) -> SearchResponse:
+                       settings: Settings, *, now: datetime | None = None,
+                       conversation_id: UUID | None = None) -> SearchResponse:
     now = now or datetime.now(timezone.utc)
     profile, address = user_context(session, user_id, filters.address_id)
+    allergens = [*profile.allergens, *conversation_allergies(session, user_id, conversation_id)]
     statement = (select(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
                  .options(load_only(*RESTAURANT_FIELDS, raiseload=True))
                  .where(Restaurant.city == address.city, Restaurant.is_open.is_(True),
@@ -104,7 +119,7 @@ def search_restaurants(session: Session, user_id: UUID, filters: SearchFilters,
         summary = restaurant_read(restaurant, settings, now)
         if not summary.is_open:
             continue
-        item = dish_read(dish, restaurant, profile, address)
+        item = dish_read(dish, restaurant, profile, address, allergens)
         if item.safety.status == "blocked":
             continue
         if filters.max_delivery_minutes is not None and item.delivery_minutes > filters.max_delivery_minutes:
@@ -116,9 +131,11 @@ def search_restaurants(session: Session, user_id: UUID, filters: SearchFilters,
 
 
 def get_menu(session: Session, user_id: UUID, restaurant_id: str, settings: Settings,
-             address_id: UUID | None = None, *, now: datetime | None = None) -> MenuResponse:
+             address_id: UUID | None = None, *, now: datetime | None = None,
+             conversation_id: UUID | None = None) -> MenuResponse:
     now = now or datetime.now(timezone.utc)
     profile, address = user_context(session, user_id, address_id)
+    allergens = [*profile.allergens, *conversation_allergies(session, user_id, conversation_id)]
     restaurant = session.scalar(select(Restaurant).options(load_only(*RESTAURANT_FIELDS, raiseload=True))
                                 .where(Restaurant.id == restaurant_id))
     if restaurant is None:
@@ -127,4 +144,4 @@ def get_menu(session: Session, user_id: UUID, restaurant_id: str, settings: Sett
         raise CatalogueError("CITY_MISMATCH", "Restaurant is outside the selected address city.", 409)
     dishes = session.scalars(select(Dish).where(Dish.restaurant_id == restaurant.id).order_by(Dish.id))
     return MenuResponse(address_id=address.id, restaurant=restaurant_read(restaurant, settings, now),
-                        items=[dish_read(dish, restaurant, profile, address) for dish in dishes])
+                        items=[dish_read(dish, restaurant, profile, address, allergens) for dish in dishes])
