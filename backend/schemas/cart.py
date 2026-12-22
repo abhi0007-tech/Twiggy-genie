@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.guardrails import Eligibility
 from backend.schemas.profile import Budget, DatasetCity
@@ -18,6 +18,14 @@ class CartLimits(BaseModel):
 
     budget_limit: Budget | None = None
     eta_limit_minutes: Minutes | None = None
+
+
+class UpdateCartConstraints(CartLimits):
+    @model_validator(mode="after")
+    def require_a_limit(self):
+        if self.budget_limit is None and self.eta_limit_minutes is None:
+            raise ValueError("Supply a budget or delivery-time limit.")
+        return self
 
 
 class AddCartItem(CartLimits):

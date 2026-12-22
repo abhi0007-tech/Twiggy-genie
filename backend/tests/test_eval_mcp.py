@@ -26,6 +26,10 @@ from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
 EVAL_INPUT = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
+EXPECTED_MCP_TOOLS = {
+    "get_user_profile", "search_restaurants", "get_menu", "add_to_cart", "view_cart",
+    "update_cart_item", "remove_from_cart", "replace_cart_item", "clear_cart", "update_cart_constraints", "preview_order",
+}
 RPC_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                "Host": "127.0.0.1:8000"}
 
@@ -178,9 +182,7 @@ class TestEvalAndMCP:
                 "jsonrpc": "2.0", "id": 2, "method": "tools/list",
             })
             assert listed.status_code == 200
-            assert {tool["name"] for tool in listed.json()["result"]["tools"]} == {
-                "get_user_profile", "search_restaurants", "get_menu",
-            }
+            assert {tool["name"] for tool in listed.json()["result"]["tools"]} == EXPECTED_MCP_TOOLS
             called = client.post("/mcp", headers=headers, json={
                 "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                 "params": {"name": "get_user_profile", "arguments": {}},
@@ -336,7 +338,7 @@ class TestEvalAndMCP:
                             async with ClientSession(read, write) as session:
                                 await session.initialize()
                                 tools = (await session.list_tools()).tools
-                                assert {tool.name for tool in tools} == {"get_user_profile", "search_restaurants", "get_menu"}
+                                assert {tool.name for tool in tools} == EXPECTED_MCP_TOOLS
                                 profile_tool = next(tool for tool in tools if tool.name == "get_user_profile")
                                 assert profile_tool.inputSchema.get("properties", {}) == {}
                                 assert profile_tool.outputSchema is not None

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.auth import create_access_token
 from backend.config import Settings
 from backend.models import Address, Cart, CartItem, Conversation, Dish, Restaurant, User, UserProfile
-from backend.schemas.cart import AddCartItem
+from backend.schemas.cart import AddCartItem, UpdateCartConstraints
 from backend.services.cart import CartError, CartService, command
 from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
@@ -36,6 +36,14 @@ def test_command_accepts_no_identity_or_policy_overrides(extra):
 def test_limit_validation(field, value):
     with pytest.raises(CartError) as error:
         command(AddCartItem, {"dish_id": "D0001", "quantity": 1, field: value})
+    assert error.value.code == "INVALID_ARGUMENTS"
+
+
+@pytest.mark.parametrize("limits", [{}, {"budget_limit": None}, {"eta_limit_minutes": None},
+                                    {"budget_limit": None, "eta_limit_minutes": None}])
+def test_update_constraints_requires_a_limit(limits):
+    with pytest.raises(CartError) as error:
+        command(UpdateCartConstraints, limits)
     assert error.value.code == "INVALID_ARGUMENTS"
 
 
@@ -136,7 +144,7 @@ class TestCartService:
         rejected(cart_context, code, lambda: services[0].add_item({"dish_id": prefix + suffix, "quantity": 1}))
         assert services[0].view_cart().id is None
 
-    def test_restaurant_switch_requires_explicit_clear_even_after_last_removal(self, cart_context):
+    def test_nonempty_cart_rejects_switch_and_empty_cart_can_switch_with_limits(self, cart_context):
         _, services, prefix, *_ = cart_context
         cart = services[0]
         cart.add_item({"dish_id": prefix + "1", "quantity": 1, "budget_limit": 300, "eta_limit_minutes": 30})
@@ -147,12 +155,72 @@ class TestCartService:
         empty = cart.remove_item({"dish_id": prefix + "1"})
         assert empty.restaurant_id == prefix + "A"
         assert (empty.budget_limit, empty.budget_source, empty.budget_strict, empty.eta_limit_minutes, empty.eta_source) == (300, "request", True, 30, "request")
-        rejected(cart_context, "RESTAURANT_MISMATCH", lambda: cart.add_item({"dish_id": prefix + "5", "quantity": 1}))
+        switched = cart.add_item({"dish_id": prefix + "5", "quantity": 1})
+        assert switched.id == empty.id and switched.version == empty.version + 1
+        assert switched.restaurant_id == prefix + "B" and switched.items[0].dish_id == prefix + "5"
+        assert (switched.budget_limit, switched.budget_source, switched.budget_strict,
+                switched.eta_limit_minutes, switched.eta_source) == (300, "request", True, 30, "request")
+
+    def test_application_clear_resets_limits_separately(self, cart_context):
+        _, services, prefix, *_ = cart_context
+        cart = services[0]
+        before = cart.add_item({"dish_id": prefix + "1", "quantity": 1,
+                               "budget_limit": 300, "eta_limit_minutes": 30})
         cleared = cart.clear_cart()
-        assert cleared.version == empty.version + 1 and cleared.restaurant_id is None
+        assert cleared.version == before.version + 1 and cleared.restaurant_id is None
         assert cleared.budget_limit is cleared.budget_source is cleared.eta_limit_minutes is cleared.eta_source is None
         assert not cleared.budget_strict and not cleared.items
         assert cart.add_item({"dish_id": prefix + "5", "quantity": 1}).restaurant_id == prefix + "B"
+
+    @pytest.mark.parametrize("limits,quantity,code", [
+        ({"budget_limit": 100}, 3, "BUDGET_EXCEEDED"),
+        ({"eta_limit_minutes": 10}, 1, "ETA_EXCEEDED"),
+    ])
+    def test_empty_switch_still_enforces_retained_limits(self, cart_context, limits, quantity, code):
+        session, services, prefix, _, _, _, _, _, dishes = cart_context
+        cart = services[0]
+        cart.add_item({"dish_id": prefix + "1", "quantity": 1, **limits})
+        empty = cart.remove_item({"dish_id": prefix + "1"})
+        dishes[4].prep_minutes = 20
+        session.commit()
+        rejected(cart_context, code, lambda: cart.add_item({"dish_id": prefix + "5", "quantity": quantity}))
+        assert cart.view_cart().model_dump() == empty.model_dump()
+
+    def test_empty_switch_keeps_soft_profile_budget(self, cart_context):
+        _, services, prefix, *_ = cart_context
+        cart = services[0]
+        cart.add_item({"dish_id": prefix + "1", "quantity": 1})
+        cart.remove_item({"dish_id": prefix + "1"})
+        switched = cart.add_item({"dish_id": prefix + "5", "quantity": 11})
+        assert switched.budget_limit == 500 and switched.budget_source == "profile" and not switched.budget_strict
+        assert switched.warning_codes == ["PROFILE_BUDGET_EXCEEDED"]
+
+    def test_constraints_only_tighten_atomically_and_preserve_items(self, cart_context):
+        _, services, prefix, *_ = cart_context
+        cart = services[0]
+        before = cart.add_item({"dish_id": prefix + "1", "quantity": 1})
+        tightened = cart.update_constraints({"budget_limit": 300, "eta_limit_minutes": 30})
+        assert tightened.items == before.items and tightened.version == before.version + 1
+        assert tightened.budget_limit == 300 and tightened.budget_strict and tightened.budget_source == "request"
+        assert tightened.eta_limit_minutes == 30 and tightened.eta_source == "request"
+        assert cart.update_constraints({"budget_limit": 300}).version == tightened.version
+        for request, code in (({"budget_limit": 301}, "LIMIT_LOOSENING_NOT_ALLOWED"),
+                              ({"eta_limit_minutes": 31}, "LIMIT_LOOSENING_NOT_ALLOWED"),
+                              ({"budget_limit": 99, "eta_limit_minutes": 20}, "BUDGET_EXCEEDED"),
+                              ({"budget_limit": 200, "eta_limit_minutes": 9}, "ETA_EXCEEDED")):
+            rejected(cart_context, code, lambda: cart.update_constraints(request))
+        assert cart.view_cart().model_dump() == tightened.model_dump()
+
+    def test_constraints_work_before_first_add_and_survive_last_removal(self, cart_context):
+        _, services, prefix, *_ = cart_context
+        cart = services[0]
+        limits = cart.update_constraints({"budget_limit": 100, "eta_limit_minutes": 20})
+        assert limits.version == 1 and not limits.items and limits.restaurant_id is None
+        added = cart.add_item({"dish_id": prefix + "1", "quantity": 1})
+        empty = cart.remove_item({"dish_id": prefix + "1"})
+        assert empty.version == added.version + 1 and not empty.items
+        assert (empty.budget_limit, empty.budget_source, empty.budget_strict,
+                empty.eta_limit_minutes, empty.eta_source) == (100, "request", True, 20, "request")
 
     def test_profile_budget_warns_and_requests_are_hard(self, cart_context):
         _, services, prefix, *_ = cart_context

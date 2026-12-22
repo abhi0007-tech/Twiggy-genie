@@ -28,14 +28,27 @@ provides the browser interface.
   cart operations, owned conversation allergies, shared guardrails/availability,
   persistent limits, atomic replacements and per-user/cart locking. Services
   flush savepoints; callers commit. Failed operations preserve cart versions.
-  Cart REST/MCP endpoints and clear-approval integration remain future work.
+  Cart MCP tools call these services; cart REST and clear-approval integration
+  remain future work. Empty carts may switch restaurants without resetting limits.
+- `backend/services/checkout.py` and `backend/schemas/checkout.py`: typed saved-address
+  previews, reusing the locked cart recheck and existing confirmation table.
+  UUID4 confirmations snapshot items/prices/address/limits and warnings for five
+  minutes without editing carts or creating orders. Shared confirmation validation
+  checks ownership, expiry, used state, current cart version and latest preview.
+  Superseded rows remain intact; monotonic creation timestamps order previews
+  even with a coarse clock. Callers commit; failed previews roll back savepoints.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile`,
-  `search_restaurants` and `get_menu` tools. FastAPI owns its session-manager
+  `search_restaurants`, `get_menu`, seven cart tools and `preview_order`.
+  FastAPI owns its session-manager
   lifespan. Catalogue tools call the same services as REST; the user is always
   resolved from the token. `backend/mcp_server/schemas.py` defines typed result
   envelopes with service data or fixed rejection codes and MCP `isError` flags.
   A small SDK boundary translates Pydantic argument errors without echoing input.
+  Cart mutations commit in the MCP wrapper after the shared service succeeds.
+  MCP `clear_cart` always returns `APPROVAL_REQUIRED` and never dispatches to the
+  real clear service. Only application code after a trusted Confirm click may
+  invoke that service; the approval flow is reserved for Day 4.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
@@ -84,10 +97,10 @@ schemas are implemented alongside the existing models:
 | --- | --- |
 | `api` | Authentication, profile, address, eval-token, search and menu routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address/eval/catalogue/cart schemas; future order schemas |
-| `services` | Catalogue search, menus, availability, delivery calculations and cart business rules |
+| `schemas` | Authentication/profile/address/eval/catalogue/cart/preview schemas; future order-placement schemas |
+| `services` | Catalogue search, menus, availability, delivery calculations, carts and order previews |
 | `guardrails` | Dietary, allergen, and budget checks |
-| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu tools; future cart/order tools |
+| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu/cart/preview tools; future order-placement tools |
 | `agent` | LangGraph agent workflows |
 | `approval` | Human approval handling |
 | `simulator` | Simulated commerce integrations |
@@ -96,7 +109,7 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Cart/order MCP tools, agent workflows, and order business logic remain
+Order-placement MCP tools, agent workflows, and order placement/tracking business logic remain
 unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes

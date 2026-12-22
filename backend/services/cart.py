@@ -17,7 +17,8 @@ from backend.config import Settings
 from backend.guardrails import assess_dish
 from backend.models import Cart, CartItem, Conversation, Dish, Restaurant, User, UserProfile
 from backend.schemas.cart import (
-    AddCartItem, CartItemRead, CartRead, RemoveCartItem, ReplaceCartItem, UpdateCartItem,
+    AddCartItem, CartItemRead, CartRead, RemoveCartItem, ReplaceCartItem,
+    UpdateCartConstraints, UpdateCartItem,
 )
 from backend.services.catalogue import CatalogueError, RESTAURANT_FIELDS, restaurant_is_open, user_context
 from backend.services.delivery import delivery_minutes
@@ -31,11 +32,12 @@ def reject(code: str) -> None:
     messages = {
         "INVALID_QUANTITY": "Quantity must be a positive whole number within storage limits.",
         "INVALID_ARGUMENTS": "Check the cart input fields.",
+        "EMPTY_CART": "Add an item before previewing an order.",
         "CONVERSATION_NOT_FOUND": "Conversation not found.",
         "DISH_NOT_FOUND": "Dish not found.",
         "CART_ITEM_NOT_FOUND": "Item not found in your cart.",
         "RESTAURANT_NOT_FOUND": "Restaurant not found.",
-        "RESTAURANT_MISMATCH": "Clear the cart separately before switching restaurants.",
+        "RESTAURANT_MISMATCH": "Remove all items before switching restaurants, or clear through the Twiggy app.",
         "RESTAURANT_CLOSED": "Restaurant is closed.",
         "CITY_MISMATCH": "Restaurant is outside the selected address city.",
         "DIET_VIOLATION": "A cart dish conflicts with your diet.",
@@ -166,11 +168,13 @@ class CartService:
         return self._describe(cart, {key: row.quantity for key, row in self._items(cart).items()},
                               self._context(user), strict=False)
 
-    def recheck(self) -> CartRead:
+    def recheck(self, *, require_items: bool = False) -> CartRead:
         with self.session.begin_nested():
             user, cart = self._cart(lock=True)
-            return self._describe(cart, {key: row.quantity for key, row in self._items(cart).items()},
-                                  self._context(user), strict=True)
+            quantities = {key: row.quantity for key, row in self._items(cart).items()}
+            if require_items and not quantities:
+                reject("EMPTY_CART")
+            return self._describe(cart, quantities, self._context(user), strict=True)
 
     def add_item(self, data: AddCartItem | dict) -> CartRead:
         return self._change("add", command(AddCartItem, data))
@@ -184,13 +188,16 @@ class CartService:
     def remove_item(self, data: RemoveCartItem | dict) -> CartRead:
         return self._change("remove", command(RemoveCartItem, data))
 
+    def update_constraints(self, data: UpdateCartConstraints | dict) -> CartRead:
+        return self._change("constraints", command(UpdateCartConstraints, data))
+
     def _change(self, action, data):
         with self.session.begin_nested():
             user, cart = self._cart(lock=True)
             context = self._context(user)
             rows = self._items(cart)
             quantities = {key: row.quantity for key, row in rows.items()}
-            if action != "add" and data.dish_id not in rows:
+            if action in {"update", "remove", "replace"} and data.dish_id not in rows:
                 reject("CART_ITEM_NOT_FOUND")
             candidate = CartRead(**({name: getattr(cart, name) for name in (
                 "id", "restaurant_id", "version", "budget_limit", "budget_source", "budget_strict",
@@ -213,20 +220,22 @@ class CartService:
                             candidate.budget_source, candidate.budget_strict = "request", True
                         else:
                             candidate.eta_source = "request"
-                target = data.replacement_dish_id if action == "replace" else data.dish_id
+                target = None
+                if action in {"add", "update", "replace"}:
+                    target = data.replacement_dish_id if action == "replace" else data.dish_id
                 if action in {"add", "replace"}:
                     dish = self.session.get(Dish, target, populate_existing=True)
                     if dish is None:
                         reject("DISH_NOT_FOUND")
                     self._restaurant(dish.restaurant_id, context[1], strict=True)
-                    if candidate.restaurant_id is not None and candidate.restaurant_id != dish.restaurant_id:
+                    if rows and candidate.restaurant_id != dish.restaurant_id:
                         reject("RESTAURANT_MISMATCH")
                     candidate.restaurant_id = dish.restaurant_id
                 if action == "add":
                     quantities[target] = quantities.get(target, 0) + data.quantity
                 elif action == "update":
                     quantities[data.dish_id] = data.quantity
-                else:
+                elif action == "replace":
                     quantity = data.quantity if data.quantity is not None else quantities[data.dish_id]
                     del quantities[data.dish_id]
                     quantities[target] = quantities.get(target, 0) + quantity
@@ -258,7 +267,11 @@ class CartService:
             return result.model_copy(update={"id": cart.id, "version": cart.version})
 
     def clear_cart(self) -> CartRead:
-        """Explicit authenticated clear; approval gating belongs to the future caller."""
+        """Application-only clear, after a trusted Confirm click (Day 4).
+
+        Never dispatch this method from MCP or a tool-supplied approval flag.
+        The application caller must verify the approval before calling it.
+        """
         with self.session.begin_nested():
             _, cart = self._cart(lock=True)
             if cart is None:

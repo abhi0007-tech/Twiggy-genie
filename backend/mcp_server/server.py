@@ -16,26 +16,56 @@ from backend.auth import AuthenticationConfigurationError, resolve_current_user,
 from backend.config import Settings
 from backend.database import get_session_factory
 from backend.mcp_server.schemas import MenuRequest, ToolRejection, ToolResponse
+from backend.schemas.cart import (
+    AddCartItem, CartRead, RemoveCartItem, ReplaceCartItem, UpdateCartConstraints, UpdateCartItem,
+)
 from backend.schemas.catalogue import MenuResponse, SearchFilters, SearchResponse
+from backend.schemas.checkout import OrderPreview, PreviewOrderRequest
 from backend.schemas.profile import ProfileRead
-from backend.services import catalogue
+from backend.services import catalogue, checkout
+from backend.services.cart import CartError, CartService
 
 
 CATALOGUE_OUTPUTS = {"search_restaurants": ToolResponse[SearchResponse], "get_menu": ToolResponse[MenuResponse]}
+CART_INPUTS = {
+    "add_to_cart": AddCartItem, "view_cart": None, "update_cart_item": UpdateCartItem,
+    "remove_from_cart": RemoveCartItem, "replace_cart_item": ReplaceCartItem,
+    "clear_cart": None, "update_cart_constraints": UpdateCartConstraints,
+}
+COMMERCE_INPUTS = {**CART_INPUTS, "preview_order": PreviewOrderRequest}
+TOOL_OUTPUTS = {**CATALOGUE_OUTPUTS, **{name: ToolResponse[CartRead] for name in CART_INPUTS},
+                "preview_order": ToolResponse[OrderPreview]}
 
 
-class CatalogueMCP(FastMCP):
+class CommerceMCP(FastMCP):
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            if tool.name in COMMERCE_INPUTS:
+                tool.inputSchema["additionalProperties"] = False
+        return tools
+
     async def call_tool(self, name: str, arguments: dict):
+        # FastMCP ignores extra top-level arguments by default. Cart tools must
+        # reject identity/approval overrides, including on tools with no input.
+        if name in COMMERCE_INPUTS:
+            allowed = {"request"} if COMMERCE_INPUTS[name] is not None else set()
+            if set(arguments) - allowed:
+                return TOOL_OUTPUTS[name](error=ToolRejection(
+                    code="INVALID_ARGUMENTS", message="Check the tool input schema.",
+                )).as_mcp()
         try:
             return await super().call_tool(name, arguments)
         except ToolError as error:
             # SDK argument validation runs before the tool function. Preserve
             # validation while returning a fixed code without echoing inputs.
-            if name in CATALOGUE_OUTPUTS and isinstance(error.__cause__, ValidationError):
+            if name in TOOL_OUTPUTS and isinstance(error.__cause__, ValidationError):
                 invalid_input = error.__cause__.title == f"{name}Arguments"
-                return CATALOGUE_OUTPUTS[name](error=ToolRejection(
-                    code="INVALID_ARGUMENTS" if invalid_input else "INTERNAL_ERROR",
-                    message="Check the tool input schema." if invalid_input else "The catalogue request could not be completed.",
+                invalid_quantity = invalid_input and name in CART_INPUTS and any(
+                    detail["loc"] == ("request", "quantity") for detail in error.__cause__.errors())
+                return TOOL_OUTPUTS[name](error=ToolRejection(
+                    code=("INVALID_QUANTITY" if invalid_quantity else "INVALID_ARGUMENTS") if invalid_input else "INTERNAL_ERROR",
+                    message="Check the tool input schema." if invalid_input else "The request could not be completed.",
                 )).as_mcp()
             raise
 
@@ -58,7 +88,7 @@ class JWTTokenVerifier:
 
 
 def create_mcp_server(settings: Settings) -> FastMCP:
-    mcp = CatalogueMCP(
+    mcp = CommerceMCP(
         "Twiggy Genie", stateless_http=True, json_response=True, streamable_http_path="/mcp",
         log_level="WARNING", token_verifier=JWTTokenVerifier(settings),
         auth=AuthSettings(issuer_url=settings.mcp_server_url, resource_server_url=None,
@@ -142,5 +172,159 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         response = (ToolResponse[MenuResponse](error=outcome) if isinstance(outcome, ToolRejection)
                     else ToolResponse[MenuResponse](data=outcome))
         return response.as_mcp()
+
+    def execute_cart(token: str | None, operation: str, request):
+        try:
+            if token is None:
+                return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            with get_session_factory()() as session:
+                service = CartService(session, token, settings)
+                # Operations are chosen by application code, never a tool argument.
+                # In particular, the real clear function is deliberately absent.
+                operations = {
+                    "view": service.view_cart, "add": service.add_item, "update": service.update_item,
+                    "remove": service.remove_item, "replace": service.replace_item,
+                    "constraints": service.update_constraints,
+                }
+                result = operations[operation]() if operation == "view" else operations[operation](request)
+                result = CartRead.model_validate(result)
+                if operation != "view":
+                    session.commit()
+                return result
+        except CartError as error:
+            return ToolRejection(code=error.code, message=str(error))
+        except HTTPException:
+            return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+        except Exception:
+            return ToolRejection(code="INTERNAL_ERROR", message="The cart request could not be completed.")
+
+    async def cart_response(operation: str, request=None) -> CallToolResult:
+        access = get_access_token()
+        outcome = await run_in_threadpool(execute_cart, access.token if access else None, operation, request)
+        return (ToolResponse[CartRead](error=outcome) if isinstance(outcome, ToolRejection)
+                else ToolResponse[CartRead](data=outcome)).as_mcp()
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))
+    async def add_to_cart(request: AddCartItem) -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Add a dish to the authenticated user's cart, merging its positive integer quantity.
+
+        Pass request with dish_id, quantity and optional budget_limit or eta_limit_minutes.
+        Limits may only tighten; omitted/null values preserve them. Request limits are
+        hard; a saved profile budget is soft and produces warnings. All items must be
+        from one open restaurant in the saved-address city and pass diet/allergy rules.
+        An empty cart may change restaurants while keeping its limits. Never supply
+        user IDs, allergy overrides or approval flags. Success returns the current cart
+        in data; failures return isError=true with a fixed error.code and change nothing.
+        Unverified dishes require acknowledgement later; never describe them as safe.
+        """
+        return await cart_response("add", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+    async def view_cart() -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Read only the authenticated user's cart; takes no arguments and changes nothing.
+
+        Returns items with quantities, unit prices, line totals and current safety,
+        total, delivery_minutes, stored budget/ETA limits and their sources, version
+        and warning_codes. ETA uses longest prep plus travel at 25 km/h. Unverified
+        never means safe. Current blocked items may be removed or replaced.
+        """
+        return await cart_response("view")
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+    async def update_cart_item(request: UpdateCartItem) -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Set an existing dish's positive integer quantity; does not increment it.
+
+        Pass request with dish_id, quantity and optional tighter budget_limit or
+        eta_limit_minutes. Shared cart rules recheck the proposed cart atomically;
+        failures leave items, version and limits unchanged. Use remove_from_cart to
+        remove a dish. Success is data; rejections use fixed error.code values.
+        """
+        return await cart_response("update", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False))
+    async def remove_from_cart(request: RemoveCartItem) -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Remove an existing dish completely from the authenticated user's cart.
+
+        Pass request={"dish_id": "D0001"}. Removing the final item keeps budget
+        and delivery limits. Missing items return CART_ITEM_NOT_FOUND. This cannot
+        clear or loosen limits; the Twiggy app handles approved clears separately.
+        """
+        return await cart_response("remove", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False))
+    async def replace_cart_item(request: ReplaceCartItem) -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Atomically swap an existing dish for another dish in the same restaurant.
+
+        Pass request with dish_id and replacement_dish_id, optionally quantity
+        and tighter budget_limit/eta_limit_minutes. Omitted quantity preserves the
+        old quantity; an existing target is merged. Diet, allergens, city, opening
+        and hard limits are checked by the cart service. A failed swap changes
+        nothing. Success is data; a rejection has isError=true and error.code.
+        """
+        return await cart_response("replace", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+    async def update_cart_constraints(request: UpdateCartConstraints) -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Tighten the cart's budget_limit and/or eta_limit_minutes without editing items.
+
+        At least one limit is required. Request limits are hard; a requested value
+        cannot exceed an existing limit and null never removes a limit. If the current
+        cart violates the proposed limits the service rejects the entire change.
+        Success is the updated cart in data; failures include BUDGET_EXCEEDED,
+        ETA_EXCEEDED or LIMIT_LOOSENING_NOT_ALLOWED and leave the cart unchanged.
+        """
+        return await cart_response("constraints", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+    async def clear_cart() -> Annotated[CallToolResult, ToolResponse[CartRead]]:
+        """Ask the user to clear the cart in the Twiggy app and click Confirm there.
+
+        This MCP tool takes no arguments, changes nothing and always returns
+        APPROVAL_REQUIRED for an authenticated caller. It cannot clear items or
+        reset limits, and accepts no approval flag. Only trusted application code
+        may call the real clearing service after user confirmation (Day 4).
+        """
+        access = get_access_token()
+        return ToolResponse[CartRead](error=ToolRejection(
+            code="APPROVAL_REQUIRED" if access else "AUTHENTICATION_REQUIRED",
+            message="Ask the user to clear the cart in the Twiggy app and click Confirm."
+                    if access else "Authentication required.",
+        )).as_mcp()
+
+    def execute_preview(token: str | None, request: PreviewOrderRequest):
+        try:
+            if token is None:
+                return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            with get_session_factory()() as session:
+                result = OrderPreview.model_validate(checkout.preview_order(session, token, settings, request))
+                session.commit()
+                return result
+        except CartError as error:
+            return ToolRejection(code=error.code, message=str(error))
+        except HTTPException:
+            return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+        except Exception:
+            return ToolRejection(code="INTERNAL_ERROR", message="The preview could not be completed.")
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))
+    async def preview_order(request: PreviewOrderRequest = PreviewOrderRequest()) -> Annotated[CallToolResult, ToolResponse[OrderPreview]]:
+        """Recheck the authenticated user's cart and prepare a five-minute order confirmation.
+
+        Omit arguments or pass request={} to use the default (earliest saved) address.
+        To choose another saved address pass request={"address_id": "<saved UUID>"}.
+        It must belong to the user and be in the cart restaurant's city. Free-text
+        addresses, user IDs and allergy overrides are rejected. Empty, closed,
+        other-city, diet/allergen-blocked or hard-limit-breaking carts are rejected.
+        Returns confirmation_id, expires_at, items, total, delivery_minutes and
+        warning_codes: OVER_DEFAULT_BUDGET, HIGH_VALUE or ALLERGEN_UNVERIFIED.
+        Show all warnings to the user; unverified never means safe. This stores a
+        snapshot and supersedes the previous preview, but places no order, clears
+        no cart and resets no limits. Any cart change invalidates the confirmation.
+        Success is data; failures have isError=true and a fixed error.code.
+        """
+        access = get_access_token()
+        outcome = await run_in_threadpool(execute_preview, access.token if access else None, request)
+        return (ToolResponse[OrderPreview](error=outcome) if isinstance(outcome, ToolRejection)
+                else ToolResponse[OrderPreview](data=outcome)).as_mcp()
 
     return mcp

@@ -4,11 +4,12 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
-address and eval-token endpoints, authenticated MCP with profile/search/menu tools, a
+address and eval-token endpoints, authenticated MCP with profile/search/menu/cart/preview tools, a
 minimal React frontend, the initial 13-table database schema and a validated
 catalogue importer, diet/allergen rules and restaurant search/menu services.
-The cart service is implemented as a Python service only. Cart REST/MCP
-exposure, order services and the agent remain unimplemented.
+Cart MCP tools reuse the Python cart service. MCP `clear_cart` only returns
+`APPROVAL_REQUIRED`; the user approval interface, cart REST endpoints, order placement
+and the agent remain unimplemented.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/PLAN.md) for later work.
 
@@ -29,10 +30,10 @@ git clone https://github.com/abhi0007-tech/Twiggy-genie.git twiggy-genie
 Set-Location twiggy-genie
 ```
 
-The importer and Render preparation are included in local Git history. Day 3
-cart changes remain uncommitted; publication still requires approval. Current
+The importer, Render preparation and initial cart service are in local Git history.
+The cart MCP and preview changes remain uncommitted; publication still requires approval. Current
 public HTTP/MCP results are recorded in the Day 2 review below and do not verify
-the new local cart service.
+the new local cart MCP and preview tools.
 
 ## Backend
 
@@ -250,7 +251,8 @@ shared files. The previous development MCP token settings and local assignments
 were removed; other `.env` contents were preserved. No static token fallback or
 demo-profile tool is registered.
 
-The stateless Streamable HTTP server exposes three tools:
+The stateless Streamable HTTP server exposes these profile/catalogue tools, plus
+the seven cart tools and `preview_order` documented under Day 3:
 
 | Tool | Input | Typed output |
 | --- | --- | --- |
@@ -441,11 +443,12 @@ Commands in `backend.schemas.cart` reject user IDs, allergy overrides, source
 overrides, fractional/zero/negative quantities and extra fields.
 
 The Python methods are `view_cart`, `add_item`, `update_item`, `remove_item`,
-`replace_item`, `recheck` and `clear_cart`. Add merges quantities; update sets the
+`replace_item`, `update_constraints`, `recheck` and `clear_cart`. Add merges quantities; update sets the
 quantity; replacement preserves quantity unless specified and merges an existing
 target dish. Real changes increment the version once; no-op updates and read-only
-rechecks leave it unchanged. Removing the last item keeps the restaurant and
-limits. Only a separate clear releases the restaurant and resets both limits.
+rechecks leave it unchanged. Removing the last item keeps the limits. An empty
+cart may take a dish from another restaurant in the same city while retaining
+those limits. A separate application-only clear resets both limits.
 The next add may initialize a fresh profile budget when no request budget is given.
 
 Profile budgets are soft and produce `PROFILE_BUDGET_EXCEEDED`. Request budgets
@@ -462,29 +465,127 @@ and flush inside a savepoint. Callers commit successful operations; services do
 not commit the caller's transaction. Failed validation or writes roll back the
 operation, including its version. View exposes current safety statuses so unsafe
 items can be removed; recheck rejects blocked dishes and current hard-limit,
-availability or city violations. Clear is a separate authenticated service call;
-approval gating belongs to its future protected caller. No cart REST/MCP endpoint
-or approval workflow is implemented in this step.
+availability or city violations. Clear is a separate authenticated service call
+reserved for trusted application code after the user clicks Confirm (Day 4).
+No MCP argument can reach it. No cart REST endpoint or approval workflow exists yet.
 
 Migration `0002_cart_eta_source` adds the nullable ETA source and consistency
 constraint, backfilling existing non-null ETA limits as requests. It was previewed
 before application to development Neon. Existing items, original-column values,
 table counts and all 13 application tables were preserved; no startup DDL was added.
 
-Verification for this step: **54 focused cart tests passed**, then the complete
+Verification for the initial cart-service step: **54 focused cart tests passed**, then the complete
 backend suite passed **545 tests in 279.15 seconds** with `--run-neon -W error`.
 All test-owned writes, including simulated post-write failures, ran under outer
 rollback transactions. Development-table counts/checksums matched the pre-test
 baseline after the suite. Existing-column checksums also matched across the
 schema migration. `pip check`, changed-file Gitleaks scans and diff checks passed;
 all seven raw files, including eval intents, retained their historical hashes.
-No dependency changes, application startup DDL, REST/MCP cart exposure, commit
-or push were made. Deployed cart behavior is **NOT VERIFIED**.
+During that initial step, no dependency changes, startup DDL, REST/MCP cart
+exposure, commit or push were made. Deployed cart behavior is **NOT VERIFIED**.
 
 ```powershell
 $cartTestTemp = Join-Path (Get-Location).Path ('.cache/pytest-cart-' + [guid]::NewGuid().ToString('N'))
 .\.venv\Scripts\python.exe -m pytest backend/tests/test_cart.py --run-neon -q -W error --tb=short --basetemp $cartTestTemp
 ```
+
+### Day 3: cart MCP tools
+
+All seven names are published with Pydantic input/output schemas. Working tools
+delegate to `CartService`; no cart business rules are duplicated in MCP.
+The bearer token determines the user, and the earliest saved address is used.
+Conversation IDs, user IDs, allergy/source overrides and approval flags are not
+tool inputs. Trusted chat-context propagation remains for the future agent.
+
+| Tool | Arguments | Behaviour |
+| --- | --- | --- |
+| `add_to_cart` | `request` with `dish_id`, `quantity`, optional `budget_limit`, `eta_limit_minutes` | Adds or merges a quantity; limits can only tighten |
+| `view_cart` | None | Returns items, unit prices, line totals, total, delivery minutes, limits/sources, version and current warnings |
+| `update_cart_item` | Same fields as add | Sets an existing quantity |
+| `remove_from_cart` | `request` with `dish_id` | Removes the item; limits survive an empty cart |
+| `replace_cart_item` | `request` with `dish_id`, `replacement_dish_id`, optional quantity/tighter limits | Atomic swap within one restaurant |
+| `update_cart_constraints` | `request` with at least one budget or delivery-time limit | Tightens without editing items; validates the proposed cart |
+| `clear_cart` | None | Always returns `APPROVAL_REQUIRED` for authenticated callers and changes nothing; asks the user to clear in the Twiggy app and click Confirm |
+
+Example add arguments: `{"request": {"dish_id": "D0001", "quantity": 1, "budget_limit": 300}}`.
+View and clear take `{}`. Cart tools return the same typed `data`/`error` envelope
+as catalogue tools. Fixed codes include `ALLERGEN_VIOLATION`, `DIET_VIOLATION`,
+`BUDGET_EXCEEDED`, `ETA_EXCEEDED`, `LIMIT_LOOSENING_NOT_ALLOWED`,
+`INVALID_QUANTITY` and `APPROVAL_REQUIRED`; MCP rejections set `isError=true`.
+Successful mutations commit in the MCP caller; failures roll back on session
+close. The real clear function has no MCP dispatch path or approval parameter.
+The Confirm interface and trusted approval checks are Day 4 work.
+
+Cart MCP verification: **27 tests passed in 85.92 seconds** with
+`python -m pytest backend/tests/test_cart_mcp.py --run-neon -q -W error`.
+The LangChain MCP adapter used real HTTP against a fresh local Uvicorn server
+with two eval-token users. Tests exercised all seven tools, allergen/diet
+rejection, hard budget/ETA enforcement, tightening, atomic failures, concurrent
+user isolation, empty-cart restaurant switching with retained limits, and
+`clear_cart` leaving items/version/limits unchanged. Raw HTTP approval arguments
+were rejected; the real clear service was never dispatched. All writes used
+test-owned outer rollback transactions. An earlier HTTP assertion compared
+decimal strings with different precision; it was fixed to compare typed amounts
+before the successful rerun. Live cart deployment is **NOT VERIFIED**.
+
+The full backend suite then passed **582 tests in 335.85 seconds** with
+`python -m pytest backend/tests --run-neon -q -W error`. Existing development
+table counts and checksums matched the baseline after all test transactions
+rolled back. `pip check`, changed-file secret scans and whitespace checks passed;
+all seven raw-file hashes remained unchanged. No dependencies or schema changes
+were needed. Frontend build and external MCP Inspector are **NOT VERIFIED** for
+this step. No commit, push or deployment was performed.
+
+### Day 3: order previews
+
+The typed `preview_order` MCP tool calls `backend.services.checkout.preview_order`.
+Use `{}` or `{"request": {}}` for the default (earliest saved) address, or
+`{"request": {"address_id": "<saved-address-UUID>"}}` to select an owned address.
+No free-text address or user ID is accepted. The address must be in the cart
+restaurant's city. The shared cart recheck rejects an empty cart (`EMPTY_CART`),
+closed restaurants, city mismatch, diet/allergen violations and hard-limit breaches.
+Optional trusted conversation context reuses the cart service's chat allergies;
+it is not an MCP argument.
+
+Success returns `data` with `confirmation_id`, timezone-aware `expires_at`,
+`items`, `total`, `delivery_minutes` and `warning_codes`. Preview warnings use:
+
+| Code | Condition |
+| --- | --- |
+| `OVER_DEFAULT_BUDGET` | Total is above the current profile budget, including when a higher hard request budget allows it |
+| `HIGH_VALUE` | Total is above 2,000, including when within the hard budget |
+| `ALLERGEN_UNVERIFIED` | At least one dish has unverified allergen coverage |
+
+The existing `order_confirmations` table stores a random UUID4, owner, cart ID
+and version, item/price/address/limit snapshots, numeric total, warning codes
+and a five-minute expiry. Preview does not change cart items, version or limits,
+and does not place an order. Snapshots are retained unchanged when superseded.
+The shared `validate_confirmation` service accepts only the latest preview for
+the owned cart, with the current cart version, an unexpired timestamp and no used
+timestamp. Failures use `CONFIRMATION_NOT_FOUND`, `CONFIRMATION_EXPIRED`,
+`CONFIRMATION_USED`, `CONFIRMATION_STALE` or `CONFIRMATION_SUPERSEDED`.
+New previews and edits share user/cart locks; failed previews never supersede
+the previous one. No-op or rejected cart edits preserve confirmation validity.
+
+Confirmation validation does not consume it or place an order. The future
+order service must also recheck current prices, address, guardrails and limits,
+verify warning acknowledgements, and consume it atomically. No order-placement
+endpoint/tool or approval interface is implemented in this step. No schema or
+dependency change is needed.
+
+Verification: **635 backend tests passed in 464.27 seconds** with
+`python -m pytest backend/tests --run-neon -q -W error`, including all **53 new
+preview cases**. They cover each warning and exact thresholds, saved-address
+ownership/city, all shared cart rechecks, five-minute expiry, immutable snapshots,
+latest-preview supersession under a frozen clock, every cart mutation, no-op and
+failed edits, failed confirmation writes, token/user isolation, typed MCP schemas
+and real-HTTP LangChain adapter calls against a fresh local server. The HTTP
+address fixture was made deterministic because PostgreSQL transaction timestamps
+tie across requests inside the test's shared outer rollback transaction.
+All test writes rolled back; existing development-table counts/checksums and
+all seven raw-file hashes were unchanged. Changed-file secret scans and diff
+checks passed. Live preview deployment, frontend build and external MCP Inspector
+are **NOT VERIFIED** for this step. No commit, push or deployment was performed.
 
 ## PostgreSQL connection
 
@@ -787,3 +888,5 @@ in total; these public API writes persist and were not deleted. Keep tokens priv
 - 2026-12-22: After the user supplied the deployed Render URL, Codex ran the existing live smoke and a credential-safe HTTP diagnostic. Public health, eval-token creation and authenticated REST passed; MCP initialization returned HTTP 421 with a Host rejection. Codex recorded the URL, failed result and required Render configuration correction in README. Two eval identities were created through the public API; no existing records were edited or deleted, no application code changed, and no deployment, commit or push was performed by Codex.
 - 2026-12-22: After the user updated Render configuration and supplied the URL again, Codex reran the existing public smoke successfully: health, eval-token creation, MCP tool listing and search passed, returning five search results. Codex updated the Day 2 result and readiness notes; the rerun created one additional eval identity. No application code, deployment, commit or push was performed by Codex.
 - 2026-12-22: Codex generated the token-scoped Python cart service and command/result schemas, reused diet/allergen, address, availability and delivery helpers, and added persistent hard/soft limits, owned-conversation allergies, atomic edits and versioning. Codex previewed and applied the additive ETA-source migration to configured development Neon, preserving original data, and ran 54 focused cart cases plus the full 545-test suite with rollback-isolated writes. An initial address-error classification failure was fixed before the successful reruns. Documentation, raw-file hashes, dependency/secret/diff checks and table preservation were verified. No cart REST/MCP endpoints, order services, deployment, commit or push were added.
+- 2026-12-22: Codex generated seven typed cart MCP tools delegating to the shared cart service, added service-level constraint tightening, and allowed empty carts to switch restaurants while retaining limits. MCP clear_cart returns APPROVAL_REQUIRED without mutation; real clearing remains application-only after a future trusted Confirm click. Codex added real-HTTP LangChain adapter, delegation, approval-bypass, isolation and rollback regression tests; 27 cart MCP tests and the full 582-test backend suite passed. Development-table counts/checksums, raw hashes, dependencies, changed-file secret scans and diff checks passed. README and architecture were updated. No dependency installation, schema change, commit, push or deployment was performed.
+- 2026-12-22: Codex generated the typed preview_order service/MCP tool using the existing cart recheck and confirmation table, saved immutable five-minute UUID4 snapshots, added the three requested warning codes, and implemented shared confirmation ownership/expiry/used/version/latest-preview validation. Codex added 53 preview cases, including real-HTTP LangChain adapter tests, and corrected an address-fixture timestamp tie before the full 635-test suite passed. Existing development-table counts/checksums, raw-file hashes, changed-file secret scans and diff checks passed; README and architecture were updated. No dependency installation, schema change, order placement, commit, push or deployment was performed.

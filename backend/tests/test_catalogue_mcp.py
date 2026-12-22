@@ -16,7 +16,7 @@ from backend.mcp_server.schemas import MenuRequest, ToolResponse
 from backend.models import Dish, Restaurant
 from backend.schemas.catalogue import MenuResponse, SearchFilters, SearchResponse
 from backend.services.catalogue import CatalogueError
-from backend.tests.test_eval_mcp import bearer, create_eval, eval_app, serve_http  # noqa: F401
+from backend.tests.test_eval_mcp import EXPECTED_MCP_TOOLS, bearer, create_eval, eval_app, serve_http  # noqa: F401
 from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 
 
@@ -38,7 +38,7 @@ def isolated_tools(monkeypatch):
 def test_published_catalogue_schemas_and_descriptions_are_typed(isolated_tools):
     mcp, _, _ = isolated_tools
     tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
-    assert set(tools) == {"get_user_profile", "search_restaurants", "get_menu"}
+    assert set(tools) == EXPECTED_MCP_TOOLS
     for name, argument, input_model, output_model in (
         ("search_restaurants", "filters", SearchFilters, SearchResponse),
         ("get_menu", "request", MenuRequest, MenuResponse),
@@ -174,7 +174,7 @@ def test_langchain_adapter_lists_searches_and_menus_for_isolated_users_over_real
         async def exercise():
             clients = [adapter_client(base, token) for token in (first, second)]
             tools = [{tool.name: tool for tool in await client.get_tools()} for client in clients]
-            assert all(set(group) == {"get_user_profile", "search_restaurants", "get_menu"} for group in tools)
+            assert all(set(group) == EXPECTED_MCP_TOOLS for group in tools)
             async def check_user(index, token, suffixes):
                 search_message = await invoke(tools[index]["search_restaurants"], {"filters": {"text": prefix, "limit": 100}})
                 menu_message = await invoke(tools[index]["get_menu"], {"request": {"restaurant_id": prefix + "A"}})
