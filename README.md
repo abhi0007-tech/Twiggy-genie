@@ -787,6 +787,33 @@ each run leaves a new eval user, cart, confirmation and order in the database.
 
 8. Close the Inspector with Ctrl+C. Don't paste the token into screenshots, logs or Git.
 
+## Day 4: agent model
+
+The agent uses Google Gemini through `langchain-google-genai`
+(`backend/agent/model.py`). Set these in `.env` locally and in Render's
+Environment page:
+
+```
+LLM_PROVIDER=google_genai
+LLM_MODEL=gemini-3.5-flash-lite
+LLM_API_KEY=<your Google AI Studio key>
+```
+
+A missing setting fails at start-up with an error that names the setting, never
+its value. Each model call records its input and output tokens. On an HTTP 429
+the call waits briefly (as long as the API suggests, at most 30 s) and retries.
+After three rate-limited tries it stops with a clear "rate limit or quota
+reached" error. The free tier allows about 500 requests a day, so the automated
+tests use a scripted fake model and make no real calls.
+
+**Results can vary between runs.** `gemini-3.5-flash-lite` uses fixed sampling:
+the API ignores temperature, so the code doesn't send one, and the same prompt
+can produce different replies or tool calls on different runs. Other models
+still get temperature 0. Treat one agent pass or failure as a sample, not a
+guarantee. The eval runner (still to be built) will rerun a failing case and
+report it as passes out of tries.
+
+
 ## PostgreSQL connection
 
 Set `DATABASE_URL` privately in the root `.env` or environment to the connection
@@ -1070,6 +1097,119 @@ one new eval identity through the public API and does not edit existing records.
 The failed smoke, its diagnostic and the successful rerun created three identities
 in total; these public API writes persist and were not deleted. Keep tokens private.
 
+## Day 3 review: 22 December 2026
+
+This review built nothing new beyond extending `scripts/smoke_live.py`, as
+requested in check 10. It covers the local working tree.
+
+**Live URL:** <https://twiggy-genie-o360.onrender.com> (MCP at `/mcp`)
+
+### The eight required MCP tools
+
+Every call needs `Authorization: Bearer <token>`. The user always comes from the
+token; no tool accepts a user ID. Success is in `data`. A rejection has
+`isError: true` and a fixed `error.code`.
+
+| Tool | One-line example |
+| --- | --- |
+| `search_restaurants` | `{"filters": {"cuisine": "Desserts", "max_price": 200, "limit": 10}}` finds safe dishes from open restaurants in your city. |
+| `get_menu` | `{"request": {"restaurant_id": "R007"}}` returns the full menu, with each dish marked eligible, blocked or unverified. |
+| `add_to_cart` | `{"request": {"dish_id": "D0153", "quantity": 2, "budget_limit": 400}}` adds a dish and sets a hard limit, which can only be tightened later. |
+| `view_cart` | `{}` returns items, total, delivery minutes, limits and version. |
+| `preview_order` | `{"request": {}}` returns a five-minute `confirmation_id`, the total and `warning_codes`. |
+| `place_order` | `{"request": {"confirmation_id": "<from preview>", "acknowledged_warnings": ["HIGH_VALUE"]}}` places the order once. |
+| `track_order` | `{"request": {"order_id": "<from place_order>"}}` returns the status and history. |
+| `cancel_order` | `{"request": {"order_id": "<from place_order>"}}` cancels while the order is PLACED or ACCEPTED. |
+
+The server also has `get_user_profile`, `update_cart_item`, `remove_from_cart`,
+`replace_cart_item`, `update_cart_constraints`, `list_orders` and `clear_cart`.
+Over MCP, `clear_cart` changes nothing and returns `APPROVAL_REQUIRED`.
+
+### Getting a test token from the live URL
+
+Each request creates a new, persistent eval user. The token lasts seven days.
+This PowerShell copies it to the clipboard without printing it:
+
+```powershell
+$evalInput = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json -Compress
+$evalSession = Invoke-RestMethod -Method Post -Uri 'https://twiggy-genie-o360.onrender.com/api/eval/token' -ContentType 'application/json' -Body $evalInput
+Set-Clipboard -Value ('Bearer ' + $evalSession.token)
+```
+
+`diet` is one of `veg`, `eggetarian`, `nonveg` or `jain`. `city` is one of
+Bengaluru, Mumbai, Delhi, Hyderabad, Pune or Chennai. `budget` is a number, and
+`allergens` is a list of words.
+
+### Connecting MCP Inspector to the live URL
+
+1. Get a token as shown above.
+2. Run `npx @modelcontextprotocol/inspector`, which needs Node.js 22 or later.
+   It opens `http://localhost:6274`.
+3. Set **Transport Type** to Streamable HTTP and **URL** to
+   `https://twiggy-genie-o360.onrender.com/mcp`. Set **Connection Type** to Via Proxy:
+   the live `MCP_ALLOWED_ORIGINS` doesn't include the Inspector's browser origin.
+   Under **Authentication**, set header `Authorization` and paste the value
+   (`Bearer ...`).
+4. Click **Connect**, then **Tools**, then **List Tools**. Run the flow in the
+   table under "Running the full flow in MCP Inspector" above.
+5. A 401 means a bad or missing token. A 421 means the Render
+   `MCP_ALLOWED_HOSTS` doesn't contain `twiggy-genie-o360.onrender.com`.
+
+These steps have not been run against the live URL yet: **NOT VERIFIED**.
+
+### Results
+
+Command run from the repository root:
+
+```powershell
+$t = Join-Path (Get-Location).Path ('.cache/pytest-day3-review-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -W error --tb=short --basetemp $t -q
+```
+
+Result: **767 passed in 1250.53 seconds**, with no failures or skips. All test
+writes rolled back.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| 1. Cart rules, version bumps, tighten-only limits | PASS | `test_cart.py` (64) and `test_cart_mcp.py` (27) passed: one restaurant per cart, city and closed checks, diet and allergen rules, atomic swaps, a version bump on each change and none on failure, and loosening rejected. The end-to-end test also covers the budget and delivery-time limits over real HTTP. |
+| 2. The eight required tool names | PASS | The server's tool list has all eight exact names among 15 tools. It was read directly and also checked by `EXPECTED_MCP_TOOLS` in the tests. |
+| 3. Typed input and output schemas | PASS | All 15 tools publish an object input schema and a typed output schema (`ToolResponse` with a `data` model and `ToolRejection`). Commerce tools set `additionalProperties: false`. See note A. |
+| 4. `place_order` needs a valid, unexpired, unused confirmation | PASS | `test_place_order.py` (51), `test_place_order_mcp.py` (20), `test_preview*.py` (53) and `test_e2e_mcp.py` passed: no preview, made-up, malformed, expired, reused, another user's, cart changed and superseded. The database shows no order after any of these, and concurrent double submission creates one order. |
+| 5. Warnings and acknowledgements | PASS | `OVER_DEFAULT_BUDGET`, `HIGH_VALUE` (above ₹2,000) and `ALLERGEN_UNVERIFIED` each have to be acknowledged. A partial list is rejected with `WARNINGS_NOT_ACKNOWLEDGED`. See note B. |
+| 6. Timeline, cancel rules, SSE | PASS | `test_orders.py` (30) and `test_orders_mcp.py` (21) passed: the 0/15/35/90/150 s timeline, catching up missed steps, cancelling only in PLACED or ACCEPTED, and the real-HTTP SSE test for auth, isolation, timeline, replay and closing at the end. |
+| 7. User isolation across all tools | PASS | Tests across the profile, catalogue, cart, preview, place, order and e2e files passed: another user's confirmation, order and address return NOT_FOUND, and concurrent users never see each other's data. |
+| 8. Descriptions never returned | PASS | Catalogue tests and `test_e2e_mcp.py` passed. For R007, R023, R041, R058, R077, R096, R111 and R118, all ten tools in the flow plus two rejections contain neither the description text nor a `description` field. No output schema has that field. |
+| 9. Full test suite | PASS | 767 passed. `test_render.py` was also rerun separately after the smoke script change: 25 passed. |
+| 10. Live order-flow smoke after deploy | NOT VERIFIED | `scripts/smoke_live.py` now runs health, token, tool list, search, `get_menu`, `add_to_cart`, `view_cart`, refused `clear_cart`, `preview_order`, `place_order`, a rejected reuse, `track_order` and `cancel_order`. It passes against a local server (rollback test). It still has to run against the live URL after the push and deploy. |
+| 11. No secrets in tracked files or history | PASS | Gitleaks 8.30.1 found 0 leaks across all 20 commits. A working-tree scan flagged only ignored paths (`.env`, `.venv`, `.cache`). A private comparison of the local `.env` credential values found no match in tracked files or history. `.env` is ignored and has never been committed. |
+
+**Note A.** `search_restaurants`, `get_menu` and `get_user_profile` don't set
+`additionalProperties: false` at the top level, so an extra top-level argument
+is ignored rather than rejected. Their nested models do reject extra fields, and
+identity never comes from arguments.
+
+**Note B.** `view_cart` uses its own warning names (`UNKNOWN_ALLERGEN`,
+`PROFILE_BUDGET_EXCEEDED`, `HIGH_TOTAL`). `preview_order` and `place_order` use
+the plan's codes. Also, `add_to_cart` returns `budget_limit` exactly as sent
+(`"500"`), while `view_cart` returns the stored `"500.00"`.
+
+### Blocking Day 4
+
+- **The LLM is not chosen and there is no API key.** The agent can't be built or
+  evaluated until a provider, a model and a key are set (`LLM_PROVIDER`,
+  `LLM_MODEL`, `LLM_API_KEY`, locally and on Render).
+- **The Day 3 code isn't deployed.** Push, deploy, then run
+  `scripts/smoke_live.py https://twiggy-genie-o360.onrender.com` (check 10).
+
+Not blocking, but worth deciding before the agent relies on them:
+
+- Whether `view_cart` should use the preview warning codes (note B).
+- Independent-transaction PostgreSQL contention is still NOT VERIFIED. The HTTP
+  fixture serializes sessions inside one rollback transaction.
+- The trusted approval code (Confirm button, exact "yes", application-only
+  `clear_cart` and `cancel_order`), and cart REST endpoints for the live cart UI,
+  are planned Day 4 and Day 5 work, not done yet.
+
 ## AI usage log
 
 - 2026-12-21: Codex assisted with the FastAPI/React/Vite/Tailwind foundation, environment settings, MCP dependency verification and synchronous SQLAlchemy/Neon connection setup; these steps did not implement commerce services, MCP tools or an agent.
@@ -1092,3 +1232,6 @@ in total; these public API writes persist and were not deleted. Keep tokens priv
 - 2026-12-22: Codex generated the typed preview_order service/MCP tool using the existing cart recheck and confirmation table, saved immutable five-minute UUID4 snapshots, added the three requested warning codes, and implemented shared confirmation ownership/expiry/used/version/latest-preview validation. Codex added 53 preview cases, including real-HTTP LangChain adapter tests, and corrected an address-fixture timestamp tie before the full 635-test suite passed. Existing development-table counts/checksums, raw-file hashes, changed-file secret scans and diff checks passed; README and architecture were updated. No dependency installation, schema change, order placement, commit, push or deployment was performed.
 - 2026-12-22: Codex generated the typed place_order service/MCP tool, reused cart and confirmation validation, locked confirmation/recheck inputs, enforced warning acknowledgements and confirmed snapshots, and atomically wrote used time, order/items/address/history plus cart reset. Codex added 71 placement tests including six post-write rollback/retry stages, no-confirmation rejection and concurrent real-HTTP double submission; all 706 backend tests passed. Independent-transaction PostgreSQL race contention remains NOT VERIFIED because the HTTP fixture serializes sessions inside one outer rollback transaction. Existing development-table checksums/counts, raw hashes, dependency/secret/diff checks passed. README and architecture were updated; no dependency installation, schema change, commit, push or deployment was performed.
 - 2026-12-22: Codex generated the deterministic order simulator, shared token-scoped tracking/cancellation/listing service, three typed MCP tools and authenticated order SSE. Order row locks protect once-only scheduled history; no worker or migration is required. Codex added 51 order tests using injected clocks, restarted sessions, rollback failures, all cancellation states, user isolation, real-HTTP LangChain calls and SSE delivery/cancellation/replay checks. All 757 backend tests passed; development-table counts/checksums and seven raw-file hashes were unchanged. Dependency, changed-file secret and whitespace checks passed. Independent-transaction PostgreSQL contention, live deployment, frontend build and external MCP Inspector remain NOT VERIFIED for this step. README and architecture were updated; no dependencies, schema changes, commit, push or deployment were added. Trusted agent/user-button approvals remain Day 4 work.
+- 2026-12-22: Claude Code (Claude Opus 5.5) wrote `backend/tests/test_e2e_mcp.py`: 10 end-to-end tests over real HTTP with the LangChain MCP adapter, fresh eval-token users and no LLM. They cover the happy path through all eight required tools, confirmation attacks, cart changes, acknowledgements, HIGH_VALUE, allergen, diet, closed and other-city dishes, hard limits and loosening, another user's orders, `clear_cart` approval, and description leaks for all eight injected restaurants. All writes roll back. Two first-run failures came from a budget-format difference between `add_to_cart` and `view_cart`; the tests now compare budgets as numbers, and the service was left unchanged. All 10 passed. It also added MCP Inspector steps for the local server. No commit or push.
+- 2026-12-22: Claude Code (Claude Opus 5.5) ran the Day 3 review: 767 backend tests passed with `--run-neon -W error`, the tool list and schemas were checked directly, and gitleaks and a private comparison of the local `.env` values found no secrets in tracked files or history. It extended `scripts/smoke_live.py` and its tests to run the whole MCP order flow (25 passed locally) and updated this README with tool examples, live test-token and MCP Inspector steps, review results and Day 4 blockers. The live smoke and Inspector steps are NOT VERIFIED until deployment. No commit, push or deployment.
+- 2026-12-22: Claude Code (Claude Opus 5.5) connected the agent model: installed `langchain-google-genai` 4.6.1 (pip check clean; mcp, adapter and langgraph pins unchanged), added `backend/agent/model.py` (settings checks, per-call token usage, 429 wait-and-retry with a clear limit error), listed the key's models to find `gemini-3.5-flash-lite`, and made two real calls: one typed test tool call and one call that passed all 15 MCP tool schemas (both accepted). Because that model uses fixed sampling, it no longer sends temperature, and README notes that results vary between runs. All automated tests use a scripted fake model.
