@@ -213,10 +213,11 @@ def test_production_refuses_missing_or_short_jwt_secret(environment, secret):
         create_app(settings)
 
 
-def test_production_with_synthetic_secret_starts_without_database_or_llm():
+def test_production_starts_without_connecting_to_database_or_llm():
     from backend.main import create_app
 
-    app = create_app(Settings(_env_file=None, app_env="production", jwt_secret=token_urlsafe(48)))
+    app = create_app(Settings(_env_file=None, app_env="production", jwt_secret=token_urlsafe(48),
+                              database_url="postgresql://synthetic@database.invalid/test?sslmode=require"))
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
 

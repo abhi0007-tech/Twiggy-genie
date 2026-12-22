@@ -28,10 +28,10 @@ git clone https://github.com/abhi0007-tech/Twiggy-genie.git twiggy-genie
 Set-Location twiggy-genie
 ```
 
-The 21 December audit includes pending importer/raw-file cleanup changes in the
-local working tree. Public `main` at `c0d646c` does not yet contain that importer;
-the seed commands below require the reviewed changes to be committed and
-published after approval. Nothing was committed or pushed by this audit.
+The importer is now included in the local Git history. The Render preparation
+and current review changes remain uncommitted; publication still requires
+approval. The deployment instructions describe the local working tree; current
+public HTTP/MCP results are recorded in the Day 2 review below.
 
 ## Backend
 
@@ -64,11 +64,13 @@ regardless of the working directory. Environment variables override `.env`, and
 both override code defaults. Blank values fall back to defaults. Local `.env`
 files are ignored by Git; `.env.example` is tracked and contains no secrets.
 No database, API keys, or external services are required to start the app in
-development. Production requires `JWT_SECRET` as described below.
+development. Production requires `JWT_SECRET` and a valid `DATABASE_URL` as
+described below. See [Render setup](docs/RENDER.md) for deployment commands,
+environment-variable names, dashboard steps and the live smoke script.
 
 | Variables | What to fill in |
 | --- | --- |
-| `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. It is optional for `/health`. |
+| `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. Required at production startup; optional for development health-only use. |
 | `JWT_SECRET` | Set a private random secret of at least 32 UTF-8 bytes for auth. Required at production startup; optional only for development health-only use. |
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4. |
 | `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep local defaults for local use. For hosting, set the public MCP URL and explicitly allow its Host and permitted browser origins. |
@@ -76,7 +78,7 @@ development. Production requires `JWT_SECRET` as described below.
 | `CHECK_OPENING_HOURS` | Defaults to `false`. Set `true` to additionally enforce restaurant hours in Indian local time. A false catalogue `is_open` flag always closes a restaurant. |
 
 MCP host and origin lists use JSON arrays, as shown in `.env.example`.
-Database URLs, JWT secrets, API keys, and development tokens use `SecretStr`
+Database URLs, JWT secrets and API keys use `SecretStr`
 so normal settings representations and JSON serialization mask their values.
 Do not log raw environment variables or extracted secret values.
 
@@ -90,7 +92,8 @@ The existing migrated `users` table is reused; no new migration is needed.
 Set `DATABASE_URL` and a private random `JWT_SECRET` in your environment or local
 `.env`. This step does not change `.env` or supply a fallback signing secret.
 With `APP_ENV=production` (or `prod`), application creation fails when the secret
-is missing, blank or shorter than 32 bytes. In development, health remains
+is missing, blank or shorter than 32 bytes, or `DATABASE_URL` is missing/invalid.
+Startup validates the URL without connecting or creating tables. In development, health remains
 available without the secret, while authentication returns 503 until configured.
 
 - `POST /api/auth/register`: JSON `email` and `password`; returns 201. Registration
@@ -204,6 +207,40 @@ coordinates in a single transaction. The response is only `{"token": "..."}`.
 The signed token expires after seven days. Missing catalogue coordinates cause
 503 without creating a partial user. The endpoint requires configured
 `JWT_SECRET`, `DATABASE_URL` and the imported catalogue, but no prior token.
+
+To obtain and use a test token in PowerShell:
+
+1. Configure the backend and imported catalogue, then start the backend using
+   the command above. The example below targets your local server; substitute
+   the verified HTTPS base URL when a deployment is available.
+2. Request a token and keep it in memory, without displaying the response:
+
+   ```powershell
+   $apiBase = 'http://127.0.0.1:8000'
+   $evalInput = @{
+       diet = 'veg'
+       allergens = @('peanut')
+       city = 'Bengaluru'
+       budget = 500
+   } | ConvertTo-Json -Compress
+   $evalSession = Invoke-RestMethod -Method Post -Uri "$apiBase/api/eval/token" -ContentType 'application/json' -Body $evalInput
+   $evalHeaders = @{ Authorization = 'Bearer ' + $evalSession.token }
+   ```
+
+3. Check the resulting profile and address using the same token:
+
+   ```powershell
+   Invoke-RestMethod -Uri "$apiBase/api/profile" -Headers $evalHeaders
+   Invoke-RestMethod -Uri "$apiBase/api/addresses" -Headers $evalHeaders
+   ```
+
+4. Configure your MCP client's `/mcp` connection with the same bearer header.
+   List tools, call `get_user_profile` with no arguments, and search with
+   `search_restaurants` using `{"filters": {}}`. See the adapter instructions
+   below for typed calls. Keep tokens out of terminal output, screenshots and
+   Git. Each eval-token request creates a new user, profile and address; repeating
+   the same input does not log into a previous eval user. These manual requests
+   persist their new records; the automated review tests use rollback fixtures.
 
 Send either this eval token or a login token as an `Authorization: Bearer ...`
 header to REST and `http://127.0.0.1:8000/mcp`. Login tokens still expire after
@@ -604,6 +641,78 @@ separate from local runtime verification.
   Day 2 backend work. LLM selection remains DEFERRED to Day 4 and is not a Day 2
   blocker.
 
+## Day 2 review: 22 December 2026
+
+This review ran the existing checks without implementing application features.
+It covers the current local working tree, including the pending Render
+preparation. Older per-step test totals above are historical; this review's
+current result is **488 passed**, with warnings treated as errors and no skips.
+
+**Live backend URL:** <https://twiggy-genie-o360.onrender.com>
+The user supplied this URL after deploying. The latest public smoke passes
+health, eval-token creation, MCP tool listing and search with five results.
+These checks do not establish that all pending local Render changes are deployed.
+
+| Check | Result | Evidence from this review |
+| --- | --- | --- |
+| 1. Register, login and bad-token rejection | PASS | Registration, Argon2 hashes, successful login, wrong passwords, duplicate emails, and missing/malformed/expired/tampered tokens pass. Responses and validation errors omit password material. |
+| 2. Profile and address isolation | PASS | Token-scoped profile reads/writes and address CRUD pass. Another user's addresses cannot be listed, updated or deleted; caller-selected user IDs are rejected. All database test writes roll back. |
+| 3. `POST /api/eval/token` contract | PASS | Exactly diet/allergens/city/budget; invalid input returns 422. Each success atomically creates a distinct passwordless user, profile and city-centre address, returning only a token with seven-day expiry. Zero budget and creation rollback pass. |
+| 4. `/mcp` with eval and login tokens; temporary tokens removed | PASS | Both JWT types work over fresh local HTTP with shared user resolution. Invalid/expired/tampered/legacy tokens are rejected. Legacy token settings and the demo tool are absent from application configuration/registration; no temporary-token assignments remain in local dotenv or process configuration. |
+| 5. Diet and allergen rules | PASS | All 105 unit cases pass, including aliases, fish-name checks and unknown-allergen unverified results. The 48 whole-catalogue cases check all 3,000 dishes: 144,000 decisions. |
+| 6. Search filters, delivery time, closed restaurants and city limit | PASS | Every filter, combinations, stable sorting/limits, prep plus Haversine travel at 25 km/h, selected-address ownership, closed restaurants, optional hours and CITY_MISMATCH pass. The eight flagged restaurants are tested by ID; descriptions are excluded from queries/responses. |
+| 7. Profile/search/menu tools over HTTP | PASS | The SDK lists all three tools and calls get_user_profile with eval/login JWTs. Real-HTTP LangChain adapter search/menu calls match REST and retain each user's diet/allergies during interleaved/concurrent calls. `/mcp` has no redirect and `/mcp/mcp` returns 404. Host/Origin rejection and concurrent profile isolation pass. |
+| 8. Live smoke test | PASS | After the user's Render configuration update, the existing public smoke completed with exit code 0: `/health`, eval-token creation, MCP initialization/tool listing and search all pass; search returned five results. The previous HTTP 421 Host rejection no longer occurs in this flow. This public smoke does not repeat all local auth/isolation/menu tests against production. |
+| 9. No detected secrets in tracked files or Git history | PASS | Gitleaks found zero findings in 79 current tracked files and all 14 commits reachable from local refs; the repository is not shallow. A private comparison of configured local credential values also found no source/history matches. `.env` is ignored/untracked, `.env.example` is tracked and raw data is untracked. |
+
+Command actually run from the repository root:
+
+```powershell
+$day2ReviewTemp = Join-Path (Get-Location).Path ('.cache/pytest-day2-review-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short --basetemp $day2ReviewTemp
+```
+
+Result: **488 passed in 142.45 seconds**. `pip check` also passed. Existing
+development-table counts/checksums were identical before and after the tests.
+No application features, migration, deployment, commit or push were made during
+this review. Frontend build and external MCP Inspector were not run in this
+review and remain **NOT VERIFIED for this review**.
+
+### Day 3 readiness
+
+- No local authentication, catalogue, dependency, schema or database failure was
+  found that blocks starting Day 3 work.
+- The public service and MCP smoke now pass. The earlier Host rejection is
+  resolved in the tested flow and no longer blocks public MCP access. Keep
+  `MCP_ALLOWED_HOSTS` restricted to `["twiggy-genie-o360.onrender.com"]` and
+  `MCP_SERVER_URL` set to `https://twiggy-genie-o360.onrender.com/mcp`.
+  Publishing the remaining prepared files still requires approval.
+- Cart, checkout, orders, simulator and the remaining MCP tools are planned
+  Day 3 implementation work, not features completed by this review.
+- LLM selection remains **DEFERRED to Day 4** and does not block Day 3.
+
+See [Render setup](docs/RENDER.md) for deployment steps. The live smoke command
+actually run against the supplied URL was:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/smoke_live.py https://twiggy-genie-o360.onrender.com
+```
+
+The latest run exited with code 0 and reported:
+
+```text
+PASS /health
+PASS eval token
+PASS MCP list tools
+PASS MCP search (5 results)
+```
+
+The first run failed at MCP initialization with HTTP 421; the successful rerun
+followed the user's Render configuration update. Each live smoke run creates
+one new eval identity through the public API and does not edit existing records.
+The failed smoke, its diagnostic and the successful rerun created three identities
+in total; these public API writes persist and were not deleted. Keep tokens private.
+
 ## AI usage log
 
 - 2026-12-21: Codex assisted with the FastAPI/React/Vite/Tailwind foundation, environment settings, MCP dependency verification and synchronous SQLAlchemy/Neon connection setup; these steps did not implement commerce services, MCP tools or an agent.
@@ -617,3 +726,7 @@ separate from local runtime verification.
 - 2026-12-21: Codex generated pure diet/allergen guardrail functions, explicit allergy-word normalization, conservative unknown-allergen decisions, unit tests and read-only whole-catalogue checks. No database schema, API endpoints or LLM workflows were added in this step.
 - 2026-12-21: Codex generated address-scoped restaurant search and full-menu services/REST routes, reusable Haversine delivery-time calculations, optional opening-hours checks and rollback-isolated filter, ownership, availability and injected-restaurant tests. Existing guardrails were reused; no MCP tools, cart/order operations or schema changes were added.
 - 2026-12-22: Codex exposed the shared restaurant search/menu services as typed read-only MCP tools, added fixed structured rejection codes and assistant-facing descriptions, and generated real-HTTP LangChain adapter parity and user-isolation tests. No catalogue rule, database schema or agent workflow was duplicated or added.
+- 2026-12-22: Codex prepared Render build/start settings and a Python runtime pin, reused database URL validation for production startup, and generated a token-safe live HTTP/MCP smoke script, regression tests and dashboard instructions. No deployment, commit or push was performed; public Render verification awaits the deployed URL.
+- 2026-12-22: Codex reviewed the existing Day 2 code and plan, ran all 488 backend tests including rollback-isolated Neon and local HTTP/SDK/LangChain checks, checked dependencies and data preservation, scanned tracked files and all local Git history for secrets, and updated test-token instructions and the review/readiness report. No application code was generated or changed in this review. Public live smoke verification and the live URL remain pending; no deployment, commit or push was performed.
+- 2026-12-22: After the user supplied the deployed Render URL, Codex ran the existing live smoke and a credential-safe HTTP diagnostic. Public health, eval-token creation and authenticated REST passed; MCP initialization returned HTTP 421 with a Host rejection. Codex recorded the URL, failed result and required Render configuration correction in README. Two eval identities were created through the public API; no existing records were edited or deleted, no application code changed, and no deployment, commit or push was performed by Codex.
+- 2026-12-22: After the user updated Render configuration and supplied the URL again, Codex reran the existing public smoke successfully: health, eval-token creation, MCP tool listing and search passed, returning five search results. Codex updated the Day 2 result and readiness notes; the rerun created one additional eval identity. No application code, deployment, commit or push was performed by Codex.

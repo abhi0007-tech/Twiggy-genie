@@ -12,6 +12,7 @@ from backend.api.eval import router as eval_router
 from backend.api.profile import router as profile_router
 from backend.auth import signing_key
 from backend.config import Settings
+from backend.database import get_database_url
 from backend.mcp_server.server import create_mcp_server
 from backend.services.catalogue import CatalogueError
 
@@ -20,6 +21,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
     if settings.app_env.strip().lower() in {"production", "prod"}:
         signing_key(settings)
+        # Validate configuration only: startup must not connect or create tables.
+        get_database_url(settings)
     mcp = create_mcp_server(settings)
     mcp_app = mcp.streamable_http_app()
 
