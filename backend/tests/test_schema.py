@@ -63,6 +63,9 @@ def test_offline_migration_creates_only_expected_tables():
     assert "DROP TABLE" not in sql
     assert "pending_actions" not in sql
     assert "TIMESTAMP WITH TIME ZONE" in sql
+    assert "ALTER TABLE carts ADD COLUMN eta_source" in sql
+    assert "UPDATE carts SET eta_source = 'request' WHERE eta_limit_minutes IS NOT NULL" in sql
+    assert "ck_carts_eta_source" in sql
 
 
 @pytest.mark.parametrize("app_env", ["production", "staging", "test"])

@@ -82,7 +82,8 @@ def sample(db):
     for address_id, user_id in ((address, user), (other_address, other_user)):
         insert(db, m.Address, id=address_id, user_id=user_id, city="Pune", lat=18.52, lng=73.85)
     insert(db, m.Cart, id=cart, user_id=user, restaurant_id=restaurant, version=2,
-           budget_limit=Decimal("300.00"), budget_source="request", budget_strict=True, eta_limit_minutes=30)
+           budget_limit=Decimal("300.00"), budget_source="request", budget_strict=True,
+           eta_limit_minutes=30, eta_source="request")
     return dict(user=user, other_user=other_user, address=address, other_address=other_address,
                 cart=cart, restaurant=restaurant, other_restaurant=other_restaurant, dish=dish, other_dish=other_dish)
 
@@ -179,6 +180,8 @@ def test_cart_items_cannot_mix_restaurants(db, sample):
     ({"version": -1}, "ck_carts_version"), ({"budget_limit": -1}, "ck_carts_budget"),
     ({"budget_source": None}, "ck_carts_budget_policy"), ({"budget_strict": False}, "ck_carts_budget_policy"),
     ({"budget_source": "profile"}, "ck_carts_budget_policy"), ({"eta_limit_minutes": 0}, "ck_carts_eta"),
+    ({"eta_source": None}, "ck_carts_eta_source"), ({"eta_source": "profile"}, "ck_carts_eta_source"),
+    ({"eta_limit_minutes": None}, "ck_carts_eta_source"),
 ])
 def test_cart_limits_are_consistent(db, sample, values, constraint):
     rejected(db, update(m.Cart).where(m.Cart.id == sample["cart"]).values(**values), constraint)

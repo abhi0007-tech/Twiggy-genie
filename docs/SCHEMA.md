@@ -89,3 +89,18 @@ backend suite passed (`96 passed`, warnings treated as errors), and `pip check`
 passed. After testing, every application table still had its pre-test row count
 of zero. The diff/secret checks passed, and all six raw input file hashes remained
 unchanged.
+
+## Day 3 ETA source: 0002_cart_eta_source
+
+The second revision adds nullable `carts.eta_source`. It is null exactly when
+`eta_limit_minutes` is null, and otherwise must be `request`. The plan defines
+no profile ETA default, so ETA limits are always hard request limits. Existing
+non-null ETA limits are backfilled as requests without changing their amounts.
+The table count remains 13; no data reset, startup migration or new table is added.
+
+This additive migration was previewed before applying to development Neon.
+Counts and checksums of all original columns matched before/after migration.
+Cart versions are now advanced by `backend.services.cart`, which also implements
+persistent limits and rollback-atomic item changes. The service does not commit;
+its caller owns the outer transaction. Review both revisions before running
+`alembic upgrade head` in a fresh development database.

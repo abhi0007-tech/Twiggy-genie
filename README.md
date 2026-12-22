@@ -7,7 +7,8 @@ The current implementation includes FastAPI health, authentication, profile,
 address and eval-token endpoints, authenticated MCP with profile/search/menu tools, a
 minimal React frontend, the initial 13-table database schema and a validated
 catalogue importer, diet/allergen rules and restaurant search/menu services.
-Cart/order services and the agent remain unimplemented.
+The cart service is implemented as a Python service only. Cart REST/MCP
+exposure, order services and the agent remain unimplemented.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/PLAN.md) for later work.
 
@@ -28,10 +29,10 @@ git clone https://github.com/abhi0007-tech/Twiggy-genie.git twiggy-genie
 Set-Location twiggy-genie
 ```
 
-The importer is now included in the local Git history. The Render preparation
-and current review changes remain uncommitted; publication still requires
-approval. The deployment instructions describe the local working tree; current
-public HTTP/MCP results are recorded in the Day 2 review below.
+The importer and Render preparation are included in local Git history. Day 3
+cart changes remain uncommitted; publication still requires approval. Current
+public HTTP/MCP results are recorded in the Day 2 review below and do not verify
+the new local cart service.
 
 ## Backend
 
@@ -360,7 +361,7 @@ checked against dish names because the catalogue has no fish tag. Unknown
 allergens such as sesame block dishes naming them and leave all others
 unverified. A definite diet/allergen block takes precedence over unverified.
 Original catalogue values and user inputs are not modified. These functions
-are used by restaurant search and menus; cart integration remains for a later step.
+are used by restaurant search, menus and the Python cart service below.
 
 `backend/tests/test_guardrails.py` covers the diet/type/flag matrix, each alias,
 all known-tag pairs, fish names, unknown allergens and mixed restrictions.
@@ -430,6 +431,61 @@ existing development-table counts/checksums and raw files remained unchanged.
 Changed-file secret scans and whitespace checks passed. Frontend build and
 deployment are NOT VERIFIED for this step.
 
+## Day 3: cart service
+
+`backend.services.cart.CartService(session, token, settings, ...)` resolves the
+caller through the existing JWT resolver. It accepts an optional owned address
+and the active owned conversation ID from trusted caller context; chat allergies
+are loaded from that conversation and combined with the current profile.
+Commands in `backend.schemas.cart` reject user IDs, allergy overrides, source
+overrides, fractional/zero/negative quantities and extra fields.
+
+The Python methods are `view_cart`, `add_item`, `update_item`, `remove_item`,
+`replace_item`, `recheck` and `clear_cart`. Add merges quantities; update sets the
+quantity; replacement preserves quantity unless specified and merges an existing
+target dish. Real changes increment the version once; no-op updates and read-only
+rechecks leave it unchanged. Removing the last item keeps the restaurant and
+limits. Only a separate clear releases the restaurant and resets both limits.
+The next add may initialize a fresh profile budget when no request budget is given.
+
+Profile budgets are soft and produce `PROFILE_BUDGET_EXCEEDED`. Request budgets
+and ETA limits are hard (`BUDGET_EXCEEDED`, `ETA_EXCEEDED`). Add/update/replace
+may tighten existing limits; higher values return `LIMIT_LOOSENING_NOT_ALLOWED`,
+and omitted/null values preserve them. For a new cart, an explicit request
+budget takes precedence over initializing the profile default. The plan defines
+no profile ETA: ETA sources are therefore `request` only. Delivery time is the
+longest dish prep time plus Haversine travel at 25 km/h. Unknown allergens retain
+`unverified` status and `UNKNOWN_ALLERGEN`; totals above 2,000 add `HIGH_TOTAL`.
+
+Mutations lock the authenticated user and cart, validate the entire proposed cart,
+and flush inside a savepoint. Callers commit successful operations; services do
+not commit the caller's transaction. Failed validation or writes roll back the
+operation, including its version. View exposes current safety statuses so unsafe
+items can be removed; recheck rejects blocked dishes and current hard-limit,
+availability or city violations. Clear is a separate authenticated service call;
+approval gating belongs to its future protected caller. No cart REST/MCP endpoint
+or approval workflow is implemented in this step.
+
+Migration `0002_cart_eta_source` adds the nullable ETA source and consistency
+constraint, backfilling existing non-null ETA limits as requests. It was previewed
+before application to development Neon. Existing items, original-column values,
+table counts and all 13 application tables were preserved; no startup DDL was added.
+
+Verification for this step: **54 focused cart tests passed**, then the complete
+backend suite passed **545 tests in 279.15 seconds** with `--run-neon -W error`.
+All test-owned writes, including simulated post-write failures, ran under outer
+rollback transactions. Development-table counts/checksums matched the pre-test
+baseline after the suite. Existing-column checksums also matched across the
+schema migration. `pip check`, changed-file Gitleaks scans and diff checks passed;
+all seven raw files, including eval intents, retained their historical hashes.
+No dependency changes, application startup DDL, REST/MCP cart exposure, commit
+or push were made. Deployed cart behavior is **NOT VERIFIED**.
+
+```powershell
+$cartTestTemp = Join-Path (Get-Location).Path ('.cache/pytest-cart-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_cart.py --run-neon -q -W error --tb=short --basetemp $cartTestTemp
+```
+
 ## PostgreSQL connection
 
 Set `DATABASE_URL` privately in the root `.env` or environment to the connection
@@ -462,7 +518,7 @@ importing data or running constraint tests:
 .\.venv\Scripts\python.exe -m alembic heads
 ```
 
-Both revision checks should show `0001_initial_schema`. The database has 13
+Both revision checks should show `0002_cart_eta_source`. The database has 13
 application tables plus Alembic's `alembic_version` bookkeeping table.
 
 Run the read-only Neon test explicitly:
@@ -730,3 +786,4 @@ in total; these public API writes persist and were not deleted. Keep tokens priv
 - 2026-12-22: Codex reviewed the existing Day 2 code and plan, ran all 488 backend tests including rollback-isolated Neon and local HTTP/SDK/LangChain checks, checked dependencies and data preservation, scanned tracked files and all local Git history for secrets, and updated test-token instructions and the review/readiness report. No application code was generated or changed in this review. Public live smoke verification and the live URL remain pending; no deployment, commit or push was performed.
 - 2026-12-22: After the user supplied the deployed Render URL, Codex ran the existing live smoke and a credential-safe HTTP diagnostic. Public health, eval-token creation and authenticated REST passed; MCP initialization returned HTTP 421 with a Host rejection. Codex recorded the URL, failed result and required Render configuration correction in README. Two eval identities were created through the public API; no existing records were edited or deleted, no application code changed, and no deployment, commit or push was performed by Codex.
 - 2026-12-22: After the user updated Render configuration and supplied the URL again, Codex reran the existing public smoke successfully: health, eval-token creation, MCP tool listing and search passed, returning five search results. Codex updated the Day 2 result and readiness notes; the rerun created one additional eval identity. No application code, deployment, commit or push was performed by Codex.
+- 2026-12-22: Codex generated the token-scoped Python cart service and command/result schemas, reused diet/allergen, address, availability and delivery helpers, and added persistent hard/soft limits, owned-conversation allergies, atomic edits and versioning. Codex previewed and applied the additive ETA-source migration to configured development Neon, preserving original data, and ran 54 focused cart cases plus the full 545-test suite with rollback-isolated writes. An initial address-error classification failure was fixed before the successful reruns. Documentation, raw-file hashes, dependency/secret/diff checks and table preservation were verified. No cart REST/MCP endpoints, order services, deployment, commit or push were added.

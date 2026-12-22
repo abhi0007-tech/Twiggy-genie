@@ -24,6 +24,11 @@ provides the browser interface.
 - `backend/services/delivery.py`: Haversine distance and dish preparation plus
   travel time at 25 km/h. Optional catalogue hours checks use Indian local time;
   a false `is_open` flag always closes the restaurant.
+- `backend/services/cart.py` and `backend/schemas/cart.py`: token-scoped Python
+  cart operations, owned conversation allergies, shared guardrails/availability,
+  persistent limits, atomic replacements and per-user/cart locking. Services
+  flush savepoints; callers commit. Failed operations preserve cart versions.
+  Cart REST/MCP endpoints and clear-approval integration remain future work.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile`,
   `search_restaurants` and `get_menu` tools. FastAPI owns its session-manager
@@ -34,8 +39,8 @@ provides the browser interface.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
-  Search/menu integration is implemented; cart integration and budget checks
-  remain for later steps.
+  Search/menu/cart integration is implemented. Cart budget and ETA rules live in
+  the cart service, independently of MCP or the LLM.
 - `backend/auth.py`: Argon2id password hashing, 30-minute HS256 JWTs, a shared
   token-to-user resolver for REST/MCP and a REST bearer dependency. Eval issuance
   reuses the signer with a seven-day lifetime. No temporary token fallback exists.
@@ -45,7 +50,7 @@ provides the browser interface.
   factory, shared declarative base, and closing FastAPI session dependency.
 - `backend/models/`: the 13-table commerce and conversation schema with snapshots
   and database constraints; see [schema notes](docs/SCHEMA.md).
-- `backend/migrations/` and `alembic.ini`: initial Alembic revision and a
+- `backend/migrations/` and `alembic.ini`: initial schema, cart ETA-source revision and a
   development-only online migration guard.
 - `backend/tests/`: isolated settings, database, health, CORS, and dependency
   tests, plus opt-in Neon connection and rollback-based constraint tests.
@@ -79,8 +84,8 @@ schemas are implemented alongside the existing models:
 | --- | --- |
 | `api` | Authentication, profile, address, eval-token, search and menu routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address/eval/catalogue schemas; future cart/order schemas |
-| `services` | Catalogue search, menus, availability and delivery-time calculations |
+| `schemas` | Authentication/profile/address/eval/catalogue/cart schemas; future order schemas |
+| `services` | Catalogue search, menus, availability, delivery calculations and cart business rules |
 | `guardrails` | Dietary, allergen, and budget checks |
 | `mcp_server` | JWT-authenticated HTTP server, profile/search/menu tools; future cart/order tools |
 | `agent` | LangGraph agent workflows |
@@ -91,7 +96,7 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Cart/order MCP tools, agent workflows, and cart/order business logic remain
+Cart/order MCP tools, agent workflows, and order business logic remain
 unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes

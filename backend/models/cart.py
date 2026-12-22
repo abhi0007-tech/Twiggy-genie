@@ -29,6 +29,11 @@ class Cart(Timestamps, Base):
             name="ck_carts_budget_policy",
         ),
         CheckConstraint("eta_limit_minutes > 0", name="ck_carts_eta"),
+        CheckConstraint(
+            "(eta_limit_minutes IS NULL AND eta_source IS NULL) OR "
+            "(eta_limit_minutes IS NOT NULL AND eta_source IS NOT NULL AND eta_source = 'request')",
+            name="ck_carts_eta_source",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -40,6 +45,7 @@ class Cart(Timestamps, Base):
     budget_source: Mapped[str | None] = mapped_column(String(16))
     budget_strict: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     eta_limit_minutes: Mapped[int | None] = mapped_column(Integer)
+    eta_source: Mapped[str | None] = mapped_column(String(16))
 
 
 class CartItem(Timestamps, Base):
