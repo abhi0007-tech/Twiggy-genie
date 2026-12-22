@@ -20,7 +20,7 @@ from backend.schemas.cart import (
     AddCartItem, CartRead, RemoveCartItem, ReplaceCartItem, UpdateCartConstraints, UpdateCartItem,
 )
 from backend.schemas.catalogue import MenuResponse, SearchFilters, SearchResponse
-from backend.schemas.checkout import OrderPreview, PreviewOrderRequest
+from backend.schemas.checkout import OrderPlaced, OrderPreview, PlaceOrderRequest, PreviewOrderRequest
 from backend.schemas.profile import ProfileRead
 from backend.services import catalogue, checkout
 from backend.services.cart import CartError, CartService
@@ -32,9 +32,9 @@ CART_INPUTS = {
     "remove_from_cart": RemoveCartItem, "replace_cart_item": ReplaceCartItem,
     "clear_cart": None, "update_cart_constraints": UpdateCartConstraints,
 }
-COMMERCE_INPUTS = {**CART_INPUTS, "preview_order": PreviewOrderRequest}
+COMMERCE_INPUTS = {**CART_INPUTS, "preview_order": PreviewOrderRequest, "place_order": PlaceOrderRequest}
 TOOL_OUTPUTS = {**CATALOGUE_OUTPUTS, **{name: ToolResponse[CartRead] for name in CART_INPUTS},
-                "preview_order": ToolResponse[OrderPreview]}
+                "preview_order": ToolResponse[OrderPreview], "place_order": ToolResponse[OrderPlaced]}
 
 
 class CommerceMCP(FastMCP):
@@ -291,12 +291,14 @@ def create_mcp_server(settings: Settings) -> FastMCP:
                     if access else "Authentication required.",
         )).as_mcp()
 
-    def execute_preview(token: str | None, request: PreviewOrderRequest):
+    def execute_checkout(token: str | None, request: PreviewOrderRequest | PlaceOrderRequest):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            operation, output = ((checkout.place_order, OrderPlaced) if isinstance(request, PlaceOrderRequest)
+                                 else (checkout.preview_order, OrderPreview))
             with get_session_factory()() as session:
-                result = OrderPreview.model_validate(checkout.preview_order(session, token, settings, request))
+                result = output.model_validate(operation(session, token, settings, request))
                 session.commit()
                 return result
         except CartError as error:
@@ -304,7 +306,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         except HTTPException:
             return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
         except Exception:
-            return ToolRejection(code="INTERNAL_ERROR", message="The preview could not be completed.")
+            return ToolRejection(code="INTERNAL_ERROR", message="The checkout request could not be completed.")
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))
     async def preview_order(request: PreviewOrderRequest = PreviewOrderRequest()) -> Annotated[CallToolResult, ToolResponse[OrderPreview]]:
@@ -323,8 +325,31 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         Success is data; failures have isError=true and a fixed error.code.
         """
         access = get_access_token()
-        outcome = await run_in_threadpool(execute_preview, access.token if access else None, request)
+        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request)
         return (ToolResponse[OrderPreview](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[OrderPreview](data=outcome)).as_mcp()
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False))
+    async def place_order(request: PlaceOrderRequest) -> Annotated[CallToolResult, ToolResponse[OrderPlaced]]:
+        """Place the authenticated user's order from a valid, unexpired preview confirmation.
+
+        Call only after the user confirmed that preview and acknowledged every
+        warning. Pass request with confirmation_id and acknowledged_warnings (a
+        list of the exact warning codes shown; [] only when there are none).
+        Never invent acknowledgements or supply a user ID, address or price override.
+        Current cart/version, restaurant, city, diet, allergies, hard limits, prices
+        and confirmed snapshots are rechecked. Changes require a fresh preview.
+        Success atomically consumes the confirmation, creates one PLACED order and
+        empties the cart/reset limits. Returns order_id, status, total and estimated
+        delivery_minutes. Duplicate calls reject with CONFIRMATION_USED. Other
+        fixed codes include CONFIRMATION_NOT_FOUND, CONFIRMATION_EXPIRED,
+        CART_CHANGED and WARNINGS_NOT_ACKNOWLEDGED. Rejections change nothing.
+        The Twiggy agent must invoke this through trusted approval code, not give
+        this callable to the LLM. This tool places an order; preview alone does not.
+        """
+        access = get_access_token()
+        outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request)
+        return (ToolResponse[OrderPlaced](error=outcome) if isinstance(outcome, ToolRejection)
+                else ToolResponse[OrderPlaced](data=outcome)).as_mcp()
 
     return mcp

@@ -274,18 +274,25 @@ class CartService:
         """
         with self.session.begin_nested():
             _, cart = self._cart(lock=True)
-            if cart is None:
-                return CartRead()
-            rows = self._items(cart)
-            changed = bool(rows) or any(getattr(cart, field) is not None for field in (
-                "restaurant_id", "budget_limit", "budget_source", "eta_limit_minutes", "eta_source"))
-            for row in rows.values():
-                self.session.delete(row)
-            self.session.flush()
-            cart.restaurant_id = cart.budget_limit = cart.budget_source = None
-            cart.eta_limit_minutes = cart.eta_source = None
-            cart.budget_strict = False
-            if changed:
-                cart.version += 1
-            self.session.flush()
-            return CartRead(id=cart.id, version=cart.version)
+            return self._reset_cart(cart)
+
+    def _reset_cart(self, cart: Cart | None) -> CartRead:
+        """Internal reset for approved clearing or completed order placement.
+
+        The caller must hold the user/cart locks. Never dispatch from MCP inputs.
+        """
+        if cart is None:
+            return CartRead()
+        rows = self._items(cart)
+        changed = bool(rows) or any(getattr(cart, field) is not None for field in (
+            "restaurant_id", "budget_limit", "budget_source", "eta_limit_minutes", "eta_source"))
+        for row in rows.values():
+            self.session.delete(row)
+        self.session.flush()
+        cart.restaurant_id = cart.budget_limit = cart.budget_source = None
+        cart.eta_limit_minutes = cart.eta_source = None
+        cart.budget_strict = False
+        if changed:
+            cart.version += 1
+        self.session.flush()
+        return CartRead(id=cart.id, version=cart.version)

@@ -4,12 +4,12 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
-address and eval-token endpoints, authenticated MCP with profile/search/menu/cart/preview tools, a
+address and eval-token endpoints, authenticated MCP with profile/search/menu/cart/checkout tools, a
 minimal React frontend, the initial 13-table database schema and a validated
 catalogue importer, diet/allergen rules and restaurant search/menu services.
 Cart MCP tools reuse the Python cart service. MCP `clear_cart` only returns
-`APPROVAL_REQUIRED`; the user approval interface, cart REST endpoints, order placement
-and the agent remain unimplemented.
+`APPROVAL_REQUIRED`. Confirmed order placement is implemented; the user approval
+interface, cart REST endpoints, tracking/cancellation and the agent remain unimplemented.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/PLAN.md) for later work.
 
@@ -30,10 +30,10 @@ git clone https://github.com/abhi0007-tech/Twiggy-genie.git twiggy-genie
 Set-Location twiggy-genie
 ```
 
-The importer, Render preparation and initial cart service are in local Git history.
-The cart MCP and preview changes remain uncommitted; publication still requires approval. Current
+The importer, Render preparation, cart MCP and previews are in local Git history.
+Order-placement changes remain uncommitted; publication still requires approval. Current
 public HTTP/MCP results are recorded in the Day 2 review below and do not verify
-the new local cart MCP and preview tools.
+the new local order-placement tool.
 
 ## Backend
 
@@ -252,7 +252,7 @@ were removed; other `.env` contents were preserved. No static token fallback or
 demo-profile tool is registered.
 
 The stateless Streamable HTTP server exposes these profile/catalogue tools, plus
-the seven cart tools and `preview_order` documented under Day 3:
+the seven cart tools, `preview_order` and `place_order` documented under Day 3:
 
 | Tool | Input | Typed output |
 | --- | --- | --- |
@@ -567,11 +567,10 @@ timestamp. Failures use `CONFIRMATION_NOT_FOUND`, `CONFIRMATION_EXPIRED`,
 New previews and edits share user/cart locks; failed previews never supersede
 the previous one. No-op or rejected cart edits preserve confirmation validity.
 
-Confirmation validation does not consume it or place an order. The future
-order service must also recheck current prices, address, guardrails and limits,
-verify warning acknowledgements, and consume it atomically. No order-placement
-endpoint/tool or approval interface is implemented in this step. No schema or
-dependency change is needed.
+Confirmation validation alone does not consume it or place an order. The order
+service below rechecks current prices, address, guardrails and limits, verifies
+warning acknowledgements, and consumes it atomically. The approval interface
+remains future work. No schema or dependency change was needed for previews.
 
 Verification: **635 backend tests passed in 464.27 seconds** with
 `python -m pytest backend/tests --run-neon -q -W error`, including all **53 new
@@ -585,6 +584,66 @@ tie across requests inside the test's shared outer rollback transaction.
 All test writes rolled back; existing development-table counts/checksums and
 all seven raw-file hashes were unchanged. Changed-file secret scans and diff
 checks passed. Live preview deployment, frontend build and external MCP Inspector
+are **NOT VERIFIED** for this step. No commit, push or deployment was performed.
+
+### Day 3: confirmed order placement
+
+`place_order` is a typed MCP tool calling `backend.services.checkout.place_order`.
+Input is `{"request": {"confirmation_id": "<preview UUID>", "acknowledged_warnings": []}}`.
+The warnings list is required: include every warning returned by the preview,
+using its exact code. All identity, address, price and approval overrides are
+rejected. Both REST-auth and eval JWTs use the shared user resolver.
+
+| Rejection | Condition |
+| --- | --- |
+| `CONFIRMATION_NOT_FOUND` | Unknown ID or another user's confirmation |
+| `CONFIRMATION_EXPIRED` | Five-minute expiry reached, including during the final recheck |
+| `CONFIRMATION_USED` | Already used or already associated with an order |
+| `CART_CHANGED` | Cart/version changed, a newer preview exists, or confirmed prices/items/address/limits/warnings differ |
+| `WARNINGS_NOT_ACKNOWLEDGED` | Any stored warning is absent from the acknowledgement list |
+
+Current restaurant opening, address city, profile plus trusted chat allergies,
+diet and hard budget/ETA rules are rechecked through the shared cart service.
+Their fixed codes remain intact, including `RESTAURANT_CLOSED`, `CITY_MISMATCH`,
+`DIET_VIOLATION`, `ALLERGEN_VIOLATION`, `BUDGET_EXCEEDED` and `ETA_EXCEEDED`.
+Current snapshots must match the confirmation; changed prices require another
+preview even if the new total remains within budget.
+
+Placement locks the user, cart and owned confirmation, and holds shared locks on
+the referenced profile/address/catalogue/context rows through the final recheck
+and writes. In one caller-owned transaction it marks the confirmation used,
+creates the order with ordered item names/prices and address snapshot, records
+the first `PLACED` history row, and empties/resets the cart with one version
+increment. The profile default budget remains saved. The MCP caller commits once;
+any failure rolls back all placement writes. The database also requires an owned
+confirmation and uniquely constrains orders by confirmation ID.
+
+Success returns `order_id`, `status: "PLACED"`, `total` and estimated
+`delivery_minutes` in the typed `data` envelope. No order tracking, cancellation,
+simulator or approval UI is added here. MCP `clear_cart` still changes nothing.
+The future Twiggy agent must withhold `place_order` from its LLM tool list and
+invoke it only through trusted user-approval code. An external MCP client can
+submit acknowledgements itself; the server cannot prove that its human approved.
+
+Focused verification: **71 order-placement tests passed in 172.90 seconds** with
+`python -m pytest backend/tests/test_place_order.py backend/tests/test_place_order_mcp.py --run-neon -q -W error`.
+Tests cover all specified confirmation rejections, every warning acknowledgement,
+current rules/snapshot changes, final expiry, successful snapshots/history/reset,
+and rollback after each of six write stages followed by a successful retry.
+Service and database constraints reject order creation without a valid owned
+confirmation. LangChain adapter calls over a fresh HTTP server submit the same
+confirmation simultaneously: one succeeds, one returns `CONFIRMATION_USED`, and
+exactly one order/history row exists. The test fixture serializes DB sessions
+inside one outer rollback transaction; independent-transaction PostgreSQL race
+contention is **NOT VERIFIED**. Production code uses row locks and the existing
+unique confirmation constraint. No test records are committed to Neon.
+
+The full backend suite passed **706 tests in 629.89 seconds** with
+`python -m pytest backend/tests --run-neon -q -W error`. All test writes rolled
+back; existing development-table counts/checksums and all seven raw-file hashes
+matched their baselines afterward. `pip check`, changed-file secret scans and
+diff whitespace checks passed. No dependency installation or schema changes
+were needed. Live order placement, frontend build and external MCP Inspector
 are **NOT VERIFIED** for this step. No commit, push or deployment was performed.
 
 ## PostgreSQL connection
@@ -890,3 +949,4 @@ in total; these public API writes persist and were not deleted. Keep tokens priv
 - 2026-12-22: Codex generated the token-scoped Python cart service and command/result schemas, reused diet/allergen, address, availability and delivery helpers, and added persistent hard/soft limits, owned-conversation allergies, atomic edits and versioning. Codex previewed and applied the additive ETA-source migration to configured development Neon, preserving original data, and ran 54 focused cart cases plus the full 545-test suite with rollback-isolated writes. An initial address-error classification failure was fixed before the successful reruns. Documentation, raw-file hashes, dependency/secret/diff checks and table preservation were verified. No cart REST/MCP endpoints, order services, deployment, commit or push were added.
 - 2026-12-22: Codex generated seven typed cart MCP tools delegating to the shared cart service, added service-level constraint tightening, and allowed empty carts to switch restaurants while retaining limits. MCP clear_cart returns APPROVAL_REQUIRED without mutation; real clearing remains application-only after a future trusted Confirm click. Codex added real-HTTP LangChain adapter, delegation, approval-bypass, isolation and rollback regression tests; 27 cart MCP tests and the full 582-test backend suite passed. Development-table counts/checksums, raw hashes, dependencies, changed-file secret scans and diff checks passed. README and architecture were updated. No dependency installation, schema change, commit, push or deployment was performed.
 - 2026-12-22: Codex generated the typed preview_order service/MCP tool using the existing cart recheck and confirmation table, saved immutable five-minute UUID4 snapshots, added the three requested warning codes, and implemented shared confirmation ownership/expiry/used/version/latest-preview validation. Codex added 53 preview cases, including real-HTTP LangChain adapter tests, and corrected an address-fixture timestamp tie before the full 635-test suite passed. Existing development-table counts/checksums, raw-file hashes, changed-file secret scans and diff checks passed; README and architecture were updated. No dependency installation, schema change, order placement, commit, push or deployment was performed.
+- 2026-12-22: Codex generated the typed place_order service/MCP tool, reused cart and confirmation validation, locked confirmation/recheck inputs, enforced warning acknowledgements and confirmed snapshots, and atomically wrote used time, order/items/address/history plus cart reset. Codex added 71 placement tests including six post-write rollback/retry stages, no-confirmation rejection and concurrent real-HTTP double submission; all 706 backend tests passed. Independent-transaction PostgreSQL race contention remains NOT VERIFIED because the HTTP fixture serializes sessions inside one outer rollback transaction. Existing development-table checksums/counts, raw hashes, dependency/secret/diff checks passed. README and architecture were updated; no dependency installation, schema change, commit, push or deployment was performed.

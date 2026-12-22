@@ -28,7 +28,7 @@ from backend.tests.test_neon_constraints import db, schema_engine  # noqa: F401
 EVAL_INPUT = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
 EXPECTED_MCP_TOOLS = {
     "get_user_profile", "search_restaurants", "get_menu", "add_to_cart", "view_cart",
-    "update_cart_item", "remove_from_cart", "replace_cart_item", "clear_cart", "update_cart_constraints", "preview_order",
+    "update_cart_item", "remove_from_cart", "replace_cart_item", "clear_cart", "update_cart_constraints", "preview_order", "place_order",
 }
 RPC_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                "Host": "127.0.0.1:8000"}

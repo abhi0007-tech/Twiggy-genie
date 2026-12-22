@@ -23,3 +23,17 @@ class OrderPreview(BaseModel):
     total: Decimal
     delivery_minutes: float
     warning_codes: list[PreviewWarning] = Field(default_factory=list)
+
+
+class PlaceOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, revalidate_instances="always")
+
+    confirmation_id: UUID
+    acknowledged_warnings: list[PreviewWarning]
+
+
+class OrderPlaced(BaseModel):
+    order_id: UUID
+    status: Literal["PLACED"]
+    total: Decimal
+    delivery_minutes: float

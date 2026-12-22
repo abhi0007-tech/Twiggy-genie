@@ -37,9 +37,15 @@ provides the browser interface.
   checks ownership, expiry, used state, current cart version and latest preview.
   Superseded rows remain intact; monotonic creation timestamps order previews
   even with a coarse clock. Callers commit; failed previews roll back savepoints.
+  Confirmed placement locks user/cart/confirmation and referenced inputs,
+  rechecks shared cart rules and confirmed snapshots, and requires all stored
+  warnings to be acknowledged. One transaction consumes the confirmation, creates
+  the order/items/address snapshot/first PLACED history, and resets the cart.
+  Failures roll back the operation; the MCP caller commits once. Existing owned
+  confirmation foreign keys and a unique order-confirmation constraint also apply.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile`,
-  `search_restaurants`, `get_menu`, seven cart tools and `preview_order`.
+  `search_restaurants`, `get_menu`, seven cart tools, `preview_order` and `place_order`.
   FastAPI owns its session-manager
   lifespan. Catalogue tools call the same services as REST; the user is always
   resolved from the token. `backend/mcp_server/schemas.py` defines typed result
@@ -49,6 +55,10 @@ provides the browser interface.
   MCP `clear_cart` always returns `APPROVAL_REQUIRED` and never dispatches to the
   real clear service. Only application code after a trusted Confirm click may
   invoke that service; the approval flow is reserved for Day 4.
+  Successful checkout uses the same internal cart reset without exposing a clear
+  argument. The future agent must keep place_order off its LLM tool list and call
+  it through trusted approval code. External MCP clients can submit warning
+  acknowledgements themselves; the server cannot verify their human consent.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
@@ -97,10 +107,10 @@ schemas are implemented alongside the existing models:
 | --- | --- |
 | `api` | Authentication, profile, address, eval-token, search and menu routes |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address/eval/catalogue/cart/preview schemas; future order-placement schemas |
-| `services` | Catalogue search, menus, availability, delivery calculations, carts and order previews |
+| `schemas` | Authentication/profile/address/eval/catalogue/cart/preview/order-placement schemas |
+| `services` | Catalogue search, menus, availability, delivery calculations, carts, previews and confirmed orders |
 | `guardrails` | Dietary, allergen, and budget checks |
-| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu/cart/preview tools; future order-placement tools |
+| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu/cart/preview/place tools; future tracking/cancellation tools |
 | `agent` | LangGraph agent workflows |
 | `approval` | Human approval handling |
 | `simulator` | Simulated commerce integrations |
@@ -109,7 +119,7 @@ schemas are implemented alongside the existing models:
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Order-placement MCP tools, agent workflows, and order placement/tracking business logic remain
+Order tracking/cancellation, the simulator, user approval UI and agent workflows remain
 unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes
@@ -118,5 +128,10 @@ LangChain adapter tests also list/call search and menus over real HTTP, compare
 their data with REST and check distinct users' diets/allergies, including
 overlapping calls. The test fixture serializes database connection access inside
 its outer rollback transaction; HTTP clients themselves run concurrently.
+The placement double-submit test checks exactly one order and one
+CONFIRMATION_USED response across concurrent HTTP calls. It does not verify
+contention between independently committed PostgreSQL transactions; that remains
+NOT VERIFIED under the rollback-only test rule. Placement uses consistent
+user/cart/confirmation lock order and the existing unique order-confirmation key.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.
