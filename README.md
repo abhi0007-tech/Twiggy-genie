@@ -707,6 +707,86 @@ checks passed. No dependencies or migrations were added. Live order-tool/SSE
 deployment, frontend build and external MCP Inspector are **NOT VERIFIED** for
 this step. No commit, push or deployment was performed.
 
+### Day 3: end-to-end MCP tests
+
+`backend/tests/test_e2e_mcp.py` runs the full ordering flow and the attack cases
+over real HTTP with the LangChain MCP adapter. No LLM is involved. Each test starts
+a local Uvicorn server, creates fresh users through `POST /api/eval/token`, and
+rolls back everything it writes.
+
+```powershell
+New-Item -ItemType Directory -Force .cache | Out-Null
+$e2eTemp = Join-Path (Get-Location).Path ('.cache/pytest-e2e-' + [guid]::NewGuid().ToString('N'))
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_e2e_mcp.py --run-neon -q -W error --tb=short --basetemp $e2eTemp
+```
+
+### Running the full flow in MCP Inspector
+
+These steps drive the local server by hand with
+[MCP Inspector](https://github.com/modelcontextprotocol/inspector). They need
+Node.js 22 or later. Unlike the automated tests, these calls are not rolled back:
+each run leaves a new eval user, cart, confirmation and order in the database.
+
+1. Start the backend from the repository root:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+   ```
+
+2. In a second PowerShell window, create a fresh eval user and copy its token to
+   the clipboard without printing it:
+
+   ```powershell
+   $evalInput = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json -Compress
+   $evalSession = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/eval/token' -ContentType 'application/json' -Body $evalInput
+   Set-Clipboard -Value ('Bearer ' + $evalSession.token)
+   ```
+
+3. Start the Inspector. It opens `http://localhost:6274` in your browser, with a
+   session token for its own proxy already in the URL:
+
+   ```powershell
+   npx @modelcontextprotocol/inspector
+   ```
+
+4. In the left panel, set:
+   - **Transport Type:** Streamable HTTP
+   - **URL:** `http://127.0.0.1:8000/mcp`
+   - **Connection Type:** Via Proxy. A direct browser connection sends
+     `Origin: http://localhost:6274`, which the server rejects unless you add
+     that origin to `MCP_ALLOWED_ORIGINS`.
+   - **Authentication:** header name `Authorization`, value pasted from the
+     clipboard (`Bearer ...`).
+
+   Click **Connect**. A 401 means the token is missing or wrong. A 421 means the
+   Host is not in `MCP_ALLOWED_HOSTS`.
+
+5. Open **Tools** and click **List Tools**. You should see 15 tools, including
+   the eight required ones.
+
+6. Call the tools in this order. Arguments go in the JSON field for `filters` or
+   `request`. Successful results are in `data`. Rejections have `isError: true`
+   and a fixed `error.code`.
+
+   | Step | Tool | Arguments | What to check |
+   | --- | --- | --- | --- |
+   | 1 | `search_restaurants` | filters: `{"cuisine": "Desserts", "limit": 10}` | Only open Bengaluru restaurants. No peanut or egg dishes. |
+   | 2 | `get_menu` | request: `{"restaurant_id": "R007"}` | Each dish is `eligible`, `blocked` or `unverified`. There is no description field. |
+   | 3 | `add_to_cart` | request: `{"dish_id": "<an eligible dish ID from step 2>", "quantity": 2}` | The cart has one line, with the profile budget of 500 as a soft limit. |
+   | 4 | `view_cart` | none | Same items, total and version. |
+   | 5 | `preview_order` | request: `{}` | Copy `confirmation_id` and `warning_codes`. The confirmation expires in 5 minutes. |
+   | 6 | `place_order` | request: `{"confirmation_id": "<from step 5>", "acknowledged_warnings": [<every code from step 5>]}` | `status` is `PLACED`. Copy `order_id`. The cart is now empty. |
+   | 7 | `track_order` | request: `{"order_id": "<from step 6>"}` | Status and history. It moves to ACCEPTED at 15 s and PREPARING at 35 s. |
+   | 8 | `cancel_order` | request: `{"order_id": "<from step 6>"}` | `CANCELLED` if called within 35 seconds of placing. After that it returns `ORDER_NOT_CANCELLABLE`. |
+
+7. Optional checks that should fail:
+   - Call `place_order` again with the same confirmation: `CONFIRMATION_USED`.
+   - Add a dish with `"budget_limit": 100`: `BUDGET_EXCEEDED`.
+   - Add the dish `D0156` (Peanut Chikki at R007): `ALLERGEN_VIOLATION`.
+   - Call `clear_cart`: `APPROVAL_REQUIRED`, and `view_cart` shows the cart unchanged.
+
+8. Close the Inspector with Ctrl+C. Don't paste the token into screenshots, logs or Git.
+
 ## PostgreSQL connection
 
 Set `DATABASE_URL` privately in the root `.env` or environment to the connection
