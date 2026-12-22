@@ -21,9 +21,11 @@ from backend.schemas.cart import (
 )
 from backend.schemas.catalogue import MenuResponse, SearchFilters, SearchResponse
 from backend.schemas.checkout import OrderPlaced, OrderPreview, PlaceOrderRequest, PreviewOrderRequest
+from backend.schemas.orders import OrderRead, OrderRequest, OrdersRead
 from backend.schemas.profile import ProfileRead
 from backend.services import catalogue, checkout
 from backend.services.cart import CartError, CartService
+from backend.services.orders import OrderService
 
 
 CATALOGUE_OUTPUTS = {"search_restaurants": ToolResponse[SearchResponse], "get_menu": ToolResponse[MenuResponse]}
@@ -32,9 +34,12 @@ CART_INPUTS = {
     "remove_from_cart": RemoveCartItem, "replace_cart_item": ReplaceCartItem,
     "clear_cart": None, "update_cart_constraints": UpdateCartConstraints,
 }
-COMMERCE_INPUTS = {**CART_INPUTS, "preview_order": PreviewOrderRequest, "place_order": PlaceOrderRequest}
+COMMERCE_INPUTS = {**CART_INPUTS, "preview_order": PreviewOrderRequest, "place_order": PlaceOrderRequest,
+                  "track_order": OrderRequest, "cancel_order": OrderRequest, "list_orders": None}
 TOOL_OUTPUTS = {**CATALOGUE_OUTPUTS, **{name: ToolResponse[CartRead] for name in CART_INPUTS},
-                "preview_order": ToolResponse[OrderPreview], "place_order": ToolResponse[OrderPlaced]}
+                "preview_order": ToolResponse[OrderPreview], "place_order": ToolResponse[OrderPlaced],
+                "track_order": ToolResponse[OrderRead], "cancel_order": ToolResponse[OrderRead],
+                "list_orders": ToolResponse[OrdersRead]}
 
 
 class CommerceMCP(FastMCP):
@@ -351,5 +356,66 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request)
         return (ToolResponse[OrderPlaced](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[OrderPlaced](data=outcome)).as_mcp()
+
+    def execute_order(token: str | None, operation: str, request: OrderRequest | None):
+        try:
+            if token is None:
+                return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+            with get_session_factory()() as session:
+                service = OrderService(session, token, settings)
+                operations = {"track": service.track_order, "cancel": service.cancel_order, "list": service.list_orders}
+                output = OrdersRead if operation == "list" else OrderRead
+                result = output.model_validate(operations[operation]() if operation == "list"
+                                               else operations[operation](request))
+                session.commit()  # Reads may persist missed simulator transitions.
+                return result
+        except catalogue.CatalogueError as error:
+            return ToolRejection(code=error.code, message=str(error))
+        except HTTPException:
+            return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
+        except Exception:
+            return ToolRejection(code="INTERNAL_ERROR", message="The order request could not be completed.")
+
+    async def order_response(operation: str, request: OrderRequest | None = None) -> CallToolResult:
+        access = get_access_token()
+        outcome = await run_in_threadpool(execute_order, access.token if access else None, operation, request)
+        output = OrdersRead if operation == "list" else OrderRead
+        return (ToolResponse[output](error=outcome) if isinstance(outcome, ToolRejection)
+                else ToolResponse[output](data=outcome)).as_mcp()
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+    async def track_order(request: OrderRequest) -> Annotated[CallToolResult, ToolResponse[OrderRead]]:
+        """Track an order owned by the authenticated user. Pass request={"order_id": "<UUID>"}.
+
+        Returns status, chronological history, placed_at, total and estimated_delivery_at.
+        Simulation advances at 15/35/90/150 seconds from placement, without a worker.
+        Missed transitions are recorded once, even after a restart. Estimated delivery
+        is the simulator deadline (placement + 150 seconds), not the commerce prep/travel
+        estimate. Foreign or unknown IDs return ORDER_NOT_FOUND. Never pass a user ID.
+        """
+        return await order_response("track", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True))
+    async def cancel_order(request: OrderRequest) -> Annotated[CallToolResult, ToolResponse[OrderRead]]:
+        """Cancel an owned order only after the user explicitly approved cancellation.
+
+        Pass request={"order_id": "<UUID>"}. Allowed only while the current status is
+        PLACED or ACCEPTED; otherwise ORDER_NOT_CANCELLABLE. Cancelling an already
+        cancelled order is safe and changes nothing. Unknown/foreign IDs return
+        ORDER_NOT_FOUND. Returns current status and history. Never invent approval.
+        The Twiggy agent must call this through trusted button-approval code and
+        must not expose this callable to the LLM. No approval flag or user ID is accepted.
+        """
+        return await order_response("cancel", request)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True))
+    async def list_orders() -> Annotated[CallToolResult, ToolResponse[OrdersRead]]:
+        """List only the authenticated user's orders, newest placement first; takes no arguments.
+
+        Returns orders with current status, chronological history, total and simulated
+        estimated_delivery_at (placement + 150 seconds). Refreshes elapsed statuses
+        without a worker. Never supply a user ID; another user's orders are excluded.
+        """
+        return await order_response("list")
 
     return mcp

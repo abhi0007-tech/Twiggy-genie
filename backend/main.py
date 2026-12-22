@@ -9,6 +9,7 @@ from starlette.routing import Route
 from backend.api.auth import router as auth_router
 from backend.api.catalogue import router as catalogue_router
 from backend.api.eval import router as eval_router
+from backend.api.orders import router as orders_router
 from backend.api.profile import router as profile_router
 from backend.auth import signing_key
 from backend.config import Settings
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(catalogue_router)
     app.include_router(profile_router)
     app.include_router(eval_router)
+    app.include_router(orders_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

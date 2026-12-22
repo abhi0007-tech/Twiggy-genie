@@ -43,9 +43,24 @@ provides the browser interface.
   the order/items/address snapshot/first PLACED history, and resets the cart.
   Failures roll back the operation; the MCP caller commits once. Existing owned
   confirmation foreign keys and a unique order-confirmation constraint also apply.
+- `backend/simulator/orders.py`, `backend/services/orders.py` and
+  `backend/schemas/orders.py`: deterministic placement-relative order progression,
+  typed token-scoped tracking/listing/cancellation and injected-clock testing.
+  Owned order row locks serialize catch-up/history and cancellation. Missing
+  transitions are backfilled with scheduled times once; no worker or process-local
+  state is required. CANCELLED is terminal; cancellation is idempotent and allowed
+  only before PREPARING. Reads can write history, so wrappers commit successful
+  calls. The simulator delivery timestamp is placement + 150 seconds; commerce
+  preparation/travel ETA remains separate. No schema change is needed.
+- `backend/api/orders.py`: bearer-authenticated SSE at
+  `/api/orders/{order_id}/events`. Ownership is checked before headers and on
+  subsequent polls. History UUIDs identify events. Existing history replays on
+  reconnect; consumers can deduplicate by ID. Each polling session commits/closes
+  before waiting, and streams stop on delivery, cancellation or lost authorization.
 - `backend/mcp_server/server.py`: authenticated, stateless Streamable HTTP at
   `/mcp`, explicit Host/Origin allowlists and typed `get_user_profile`,
-  `search_restaurants`, `get_menu`, seven cart tools, `preview_order` and `place_order`.
+  `search_restaurants`, `get_menu`, seven cart tools, `preview_order`, `place_order`,
+  `track_order`, `cancel_order` and `list_orders`.
   FastAPI owns its session-manager
   lifespan. Catalogue tools call the same services as REST; the user is always
   resolved from the token. `backend/mcp_server/schemas.py` defines typed result
@@ -56,9 +71,10 @@ provides the browser interface.
   real clear service. Only application code after a trusted Confirm click may
   invoke that service; the approval flow is reserved for Day 4.
   Successful checkout uses the same internal cart reset without exposing a clear
-  argument. The future agent must keep place_order off its LLM tool list and call
-  it through trusted approval code. External MCP clients can submit warning
-  acknowledgements themselves; the server cannot verify their human consent.
+  argument. The future agent must keep place_order and cancel_order off its LLM
+  tool list and call them through trusted approval code (a button for cancellation).
+  External MCP clients can submit warning acknowledgements or cancellation calls
+  themselves; the server cannot verify their human consent.
 - `backend/guardrails/diet_allergens.py`: pure diet and allergen decisions,
   explicit user-word aliases and conservative unknown-allergen handling. Inputs
   are catalogue fields rather than ORM objects; no database or LLM calls occur.
@@ -105,22 +121,22 @@ schemas are implemented alongside the existing models:
 
 | Package | Intended responsibility |
 | --- | --- |
-| `api` | Authentication, profile, address, eval-token, search and menu routes |
+| `api` | Authentication, profile, address, eval-token, search/menu routes and order SSE |
 | `models` | Implemented SQLAlchemy persistence schema |
-| `schemas` | Authentication/profile/address/eval/catalogue/cart/preview/order-placement schemas |
-| `services` | Catalogue search, menus, availability, delivery calculations, carts, previews and confirmed orders |
+| `schemas` | Authentication/profile/address/eval/catalogue/cart/checkout/tracking schemas |
+| `services` | Catalogue search, menus, availability, delivery calculations, carts, checkout and order lifecycle |
 | `guardrails` | Dietary, allergen, and budget checks |
-| `mcp_server` | JWT-authenticated HTTP server, profile/search/menu/cart/preview/place tools; future tracking/cancellation tools |
+| `mcp_server` | JWT-authenticated profile/search/menu/cart/checkout/track/cancel/list tools |
 | `agent` | LangGraph agent workflows |
 | `approval` | Human approval handling |
-| `simulator` | Simulated commerce integrations |
+| `simulator` | Deterministic order status timeline |
 
 `data/raw` and `data/seed` reserve space for data sources and seed data.
 `evals/sample_cases`, `evals/custom_cases`, and `evals/results` reserve space
 for evaluation inputs and outputs. `.gitkeep` files preserve empty directories.
 
-Order tracking/cancellation, the simulator, user approval UI and agent workflows remain
-unimplemented. MCP, LangChain MCP adapters, and LangGraph dependencies are pinned.
+User approval UI and agent workflows remain unimplemented. MCP, LangChain MCP
+adapters, and LangGraph dependencies are pinned.
 Tests exercise MCP initialize/list/call over real loopback HTTP with the SDK,
 including distinct eval identities and a login identity. All test-owned writes
 run under outer rollback transactions; no existing data is cleaned up or reset.
@@ -133,5 +149,13 @@ CONFIRMATION_USED response across concurrent HTTP calls. It does not verify
 contention between independently committed PostgreSQL transactions; that remains
 NOT VERIFIED under the rollback-only test rule. Placement uses consistent
 user/cart/confirmation lock order and the existing unique order-confirmation key.
+
+Order lifecycle tests inject UTC clocks instead of waiting for the simulator.
+Reopened sessions reconstruct elapsed steps from persisted placement time and
+history. Real HTTP LangChain tests exercise tracking, listing, cancellation,
+isolation and overlapping reads; SSE tests advance the clock without real waits
+and verify delivery, cancellation during streaming and replayed history IDs.
+These tests retain the same outer rollback and serialized-session limitation;
+independent PostgreSQL transaction contention is NOT VERIFIED.
 See [MCP dependency verification](docs/MCP_DEPENDENCIES.md) for installed APIs
 and integration notes.
