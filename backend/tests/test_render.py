@@ -98,7 +98,7 @@ def test_smoke_mcp_failures_do_not_pass_or_expose_tokens(monkeypatch, capsys, st
             result = {"protocolVersion": LATEST_PROTOCOL_VERSION, "capabilities": {"tools": {}},
                       "serverInfo": {"name": "synthetic", "version": "1"}}
         elif rpc["method"] == "tools/list":
-            names = ["get_user_profile", "search_restaurants", "get_menu"]
+            names = sorted(smoke_live.REQUIRED_TOOLS | {"get_user_profile", "clear_cart"})
             if stage == "missing-tool":
                 names.remove("search_restaurants")
             result = {"tools": [{"name": name, "inputSchema": {"type": "object"}} for name in names]}
@@ -128,5 +128,9 @@ def test_smoke_over_fresh_http_server_with_rollback(eval_app, capsys):
     assert "PASS eval token" in captured.out
     assert "PASS MCP list tools" in captured.out
     assert "PASS MCP search (5 results)" in captured.out
+    for step in ("get_menu", "add_to_cart", "view_cart", "clear_cart refused without approval", "preview_order",
+                 "place_order", "place_order reuse rejected", "track_order (PLACED)", "cancel_order"):
+        assert f"PASS MCP {step}" in captured.out
+    assert "FAIL" not in captured.out + captured.err
     assert "Bearer" not in captured.out + captured.err
     assert "eyJ" not in captured.out + captured.err
