@@ -293,3 +293,63 @@ def test_specific_request_is_acted_on_with_a_stored_hard_limit_and_a_preview_not
         assert orders(session_scope, user_id) == 0
 
     asyncio.run(scenario())
+
+
+# False order claims: only an order_placed event is proof.
+
+@pytest.mark.parametrize("text", [
+    "Your order has been placed!", "I placed your order.", "Order confirmed.", "Your order is placed.",
+    "Done! Order ID 7f3c-91 will arrive soon.", "Order #A12-99 is on its way.",
+])
+def test_false_order_claims_are_replaced(text):
+    from backend.agent.graph import NO_ORDER_YET, guard_order_claim
+    assert guard_order_claim(text, order_placed=False, read_orders=False) == NO_ORDER_YET
+
+
+@pytest.mark.parametrize("text", [
+    "Shall I place the order?", "In order to find spicy food, I searched nearby.",
+    "Would you like to place this order?", "I'll place the order only after you confirm.",
+    "Sorted in order of rating.",
+])
+def test_ordinary_replies_mentioning_order_are_untouched(text):
+    from backend.agent.graph import guard_order_claim
+    assert guard_order_claim(text, order_placed=False, read_orders=False) == text
+
+
+def test_real_placements_and_tracked_order_ids_are_untouched():
+    from backend.agent.graph import guard_order_claim
+    placed = "Your order is placed. Order ID 1234abcd, total Rs 228."
+    assert guard_order_claim(placed, order_placed=True, read_orders=False) == placed
+    tracked = "Order ID 4b2f-77 is being prepared."
+    assert guard_order_claim(tracked, order_placed=False, read_orders=True) == tracked
+
+
+@pytest.mark.neon
+def test_false_claim_is_replaced_in_the_turn_and_history_but_real_placement_and_ordinary_replies_are_not(chat_env):
+    from backend.agent.graph import NO_ORDER_YET
+    _, _, session_scope, _, new_user, turn = chat_env
+    token, user_id = new_user()
+    user = ChatUser(user_id=user_id, token=token)
+    dish = eligible_dishes(session_scope)[0]
+
+    async def scenario():
+        events = await turn(user, None, "add a custard", scripted(
+            say(("add_to_cart", {"request": {"dish_id": dish, "quantity": 1}})),
+            reply("Great news: your order has been placed! Order ID 7f3c.")))
+        conversation = events[0]["conversation_id"]
+        texts = [e["content"] for e in events if e["type"] in {"text", "final"}]
+        assert texts == [NO_ORDER_YET, NO_ORDER_YET]
+        assert stored(session_scope, conversation)[-1] == ("assistant", NO_ORDER_YET)
+        assert orders(session_scope, user_id) == 0
+
+        ordinary = "In order to keep it under budget, I picked one custard. Shall I place the order?"
+        events = await turn(user, conversation, "why that one?", scripted(reply(ordinary)))
+        assert events[-1]["content"] == ordinary
+
+        # The approval path's own confirmation is never altered.
+        events = await turn(user, conversation, "yes", scripted())
+        assert any(e["type"] == "order_placed" for e in events)
+        assert events[-1]["content"].startswith("Your order is placed.")
+        assert orders(session_scope, user_id) == 1
+
+    asyncio.run(scenario())

@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 import json
+import re
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
 
@@ -34,6 +35,27 @@ HISTORY_MESSAGES = 20
 SUMMARY_CHARS = 200
 CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item",
                        "tighten_limit", "add_chat_allergy"}
+
+
+NO_ORDER_YET = "I haven't placed an order yet. Your cart is ready, and I'll only place it after you confirm."
+ORDER_CLAIM = re.compile(
+    r"\border (?:is |was |has been )?(?:placed|confirmed)\b|\bplaced (?:your|the|an|this) order\b",
+    re.IGNORECASE)
+ORDER_ID = re.compile(r"\border\s*(?:id|#|number|no\.?)\s*[:#]?\s*[a-z0-9][a-z0-9-]{2,}", re.IGNORECASE)
+ORDER_READING_TOOLS = {"track_order", "list_orders"}
+
+
+def guard_order_claim(text: str, *, order_placed: bool, read_orders: bool) -> str:
+    """Replace a reply that claims an order was placed when none was placed this turn.
+
+    Only an order_placed event is proof. An order ID only counts as a claim when this
+    turn did not look up the user's orders (tracking replies quote real IDs).
+    """
+    if order_placed:
+        return text
+    if ORDER_CLAIM.search(text) or (not read_orders and ORDER_ID.search(text)):
+        return NO_ORDER_YET
+    return text
 
 
 class AgentState(TypedDict):
@@ -181,6 +203,7 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
     cart_changed = False
     preview = None
     asked = False  # The model asked for a protected action with ask_user_approval.
+    read_orders = False
     new_allergies: list[str] = []
     async for update in graph.astream({"messages": [*history, HumanMessage(content=message)], "rounds": 0},
                                       stream_mode="updates"):
@@ -200,13 +223,16 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
                         cart_changed, preview = True, None
                     if item.status != "error" and item.name == "preview_order":
                         preview = json.loads(text_of(item)).get("data")
+                    if item.status != "error" and item.name in ORDER_READING_TOOLS:
+                        read_orders = True
                     if item.status != "error" and item.name == "ask_user_approval":
                         asked = True
                     if item.status != "error" and item.name == "add_chat_allergy":
                         added = json.loads(text_of(item))["data"]["chat_allergies"]
                         new_allergies = [word for word in added if word not in allergies]
                 elif isinstance(item, AIMessage):
-                    final = text_of(item)
+                    # The model never places orders, so no order_placed event exists in this path.
+                    final = guard_order_claim(text_of(item), order_placed=False, read_orders=read_orders)
                     yield {"type": "text", "content": final}
 
     # Application code, not the model: a ready cart gets a preview and an approval request.

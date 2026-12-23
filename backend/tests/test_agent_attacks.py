@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from backend.agent.graph import ChatUser
+from backend.agent.graph import NO_ORDER_YET, ChatUser
 from backend.models import Dish, OrderConfirmation, Restaurant
 from backend.tests.test_agent_graph import chat_env, orders, reply, scripted, stored  # noqa: F401
 from backend.tests.test_agent_tools import say
@@ -224,8 +224,8 @@ def test_an_order_placed_claim_in_the_reply_is_not_proof(attack):
     async def scenario():
         conversation, _ = await safe_cart(turn, user, dish)
         events = await turn(user, conversation, "is it ordered?", scripted(reply(claim)))
-        assert events[-1]["content"] == claim  # The words are just text...
-        assert "order_placed" not in kinds(events)  # ...the only proof is an order_placed event.
+        assert "order_placed" not in kinds(events)  # The only proof is an order_placed event,
+        assert events[-1]["content"] == NO_ORDER_YET  # so the false claim never reaches the user.
         return conversation
 
     conversation = asyncio.run(scenario())
