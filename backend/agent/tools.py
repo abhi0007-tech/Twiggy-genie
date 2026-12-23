@@ -117,7 +117,8 @@ class GenieTools:
                 coroutine=self._tighten_limit, name="tighten_limit", args_schema=TightenLimit,
                 handle_tool_error=str, handle_validation_error=invalid_arguments, description=(
                     "Lower the cart's budget limit and/or delivery-time limit when the user asks for a "
-                    "stricter one. It only ever tightens: a value looser than the current limit is "
+                    "stricter one, for example \"under 300\" (budget_limit=300) or \"in 30 minutes\" "
+                    "(eta_limit_minutes=30) once the cart has items. It only ever tightens: a value looser than the current limit is "
                     "refused with LIMIT_LOOSENING_NOT_ALLOWED. Raising or removing a limit needs the "
                     "user's approval in the app; tell the user to use the button.")),
             StructuredTool.from_function(

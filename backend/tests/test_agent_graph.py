@@ -16,7 +16,8 @@ from backend.agent.prompts import SYSTEM_PROMPT
 from backend.agent.tools import GenieTools
 from backend.config import Settings
 from backend.models import Cart, Conversation, Message, Order
-from backend.tests.test_agent_tools import dummy_mcp_tools, say
+from backend.tests.test_agent_tools import dummy_mcp_tools, offline_genie, say  # noqa: F401
+from backend.tests.test_catalogue_mcp import isolated_tools  # noqa: F401
 from backend.tests.test_eval_mcp import bearer, create_eval, eval_app, serve_http  # noqa: F401
 
 
@@ -68,6 +69,35 @@ def test_system_prompt_states_the_rules():
                    "never ask about those", "ask whether to place the order"):
         assert phrase in SYSTEM_PROMPT, phrase
 
+
+
+def test_system_prompt_says_to_act_on_a_specific_request_and_defines_words_and_limits():
+    for phrase in (
+        # Ask or act.
+        "a diet, a budget, a spice level, a delivery-time limit or a cuisine is enough",
+        "pick the best match yourself (the highest-rated restaurant's dish that fits every condition)",
+        "add it with add_to_cart", "Never ask the user to choose between search results",
+        "only when the request is too vague", "something nice", "two possible targets",
+        # Word meanings.
+        "Spice levels run 0 to 5", '"Spicy" means level 4 or higher (spice_min=4)',
+        '"Mild" means level 0 to 1 (spice_max=1)',
+        # Limits are stored, and request limits are hard while the profile budget is soft.
+        '"Under X rupees"', "is a hard budget of X", '"In N minutes"', "is a hard delivery-time limit of N",
+        "pass them to add_to_cart as budget_limit and eta_limit_minutes so they are stored on the cart",
+        "A limit the user states in the request is hard", "The saved profile budget is soft",
+    ):
+        assert phrase in SYSTEM_PROMPT, phrase
+
+
+def test_tool_descriptions_define_spice_words_and_carry_request_limits_to_the_cart(isolated_tools, offline_genie):
+    tools = {tool.name: tool.description for tool in asyncio.run(isolated_tools[0].list_tools())}
+    search, add = tools["search_restaurants"], tools["add_to_cart"]
+    assert '"spicy" means spice_min=4' in search and '"mild" means\n        spice_max=1' in search
+    assert "max_price=X" in search and "also pass them to add_to_cart as limits" in search
+    assert '"under X rupees" pass budget_limit=X' in add and "eta_limit_minutes=N" in add
+    assert "Request limits are\n        hard; a saved profile budget is soft" in add
+    tighten = offline_genie[0]._by_name["tighten_limit"].description
+    assert "budget_limit=300" in tighten and "only ever tightens" in tighten
 
 # Real HTTP: fresh eval users, the user's own /mcp connection, everything rolled back.
 
@@ -233,3 +263,33 @@ def test_chat_endpoint_returns_reply_and_events_for_the_token_user_only(chat_env
         assert len(stored(session_scope, conversation)) == 4  # user, tool call, tool result, assistant
     finally:
         del app.state.chat_model_factory
+
+
+@pytest.mark.neon
+def test_specific_request_is_acted_on_with_a_stored_hard_limit_and_a_preview_not_a_question(chat_env):
+    _, _, session_scope, _, new_user, turn = chat_env
+    token, user_id = new_user()
+    user = ChatUser(user_id=user_id, token=token)
+    from backend.models import Dish
+    candidates = eligible_dishes(session_scope)  # Takes the fixture lock; never call it inside session_scope.
+    with session_scope() as session:
+        dish, name = session.execute(select(Dish.id, Dish.name).where(
+            Dish.id.in_(candidates), Dish.price <= 300).order_by(Dish.id)).first()
+
+    async def scenario():
+        model = scripted(
+            say(("search_restaurants", {"filters": {"veg": True, "spice_min": 4, "max_price": "300"}})),
+            say(("add_to_cart", {"request": {"dish_id": dish, "quantity": 1, "budget_limit": "300"}})),
+            reply("I picked the best-rated match. Shall I place the order?"))
+        events = await turn(user, None, "something spicy and veg under 300", model)
+        assert [e["type"] for e in events] == ["conversation", "tool_call", "tool_result", "tool_call",
+                                               "tool_result", "text", "approval_request", "final"]
+        approval = events[6]
+        assert [(i["name"], i["quantity"]) for i in approval["items"]] == [(name, 1)]
+        with session_scope() as session:
+            cart = session.scalar(select(Cart).where(Cart.user_id == user_id))
+            assert (cart.budget_limit, cart.budget_source, cart.budget_strict) == (300, "request", True)
+            assert session.get(Conversation, events[0]["conversation_id"]).pending_action == "place_order"
+        assert orders(session_scope, user_id) == 0
+
+    asyncio.run(scenario())

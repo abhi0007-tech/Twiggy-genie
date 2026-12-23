@@ -171,7 +171,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
 
         Pass filters={} for defaults, or filters with text, cuisine, veg, max_price,
         min_rating, spice_min/spice_max (0–5), max_delivery_minutes and limit (1–100,
-        default 20). Text/cuisine are literal case-insensitive substrings. veg=true
+        default 20). Spice runs 0–5: "spicy" means spice_min=4, "mild" means
+        spice_max=1. "Under X rupees" maps to max_price=X and "in N minutes" to
+        max_delivery_minutes=N; also pass them to add_to_cart as limits. Text/cuisine are literal case-insensitive substrings. veg=true
         adds a veg-only restriction; saved diet and allergies always apply. Choose
         an owned address_id or omit it to use the earliest saved address. Never
         supply a user ID or override the city or profile. Results omit blocked
@@ -246,7 +248,8 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         """Add a dish to the authenticated user's cart, merging its positive integer quantity.
 
         Pass request with dish_id, quantity and optional budget_limit or eta_limit_minutes.
-        Limits may only tighten; omitted/null values preserve them. Request limits are
+        When the user said "under X rupees" pass budget_limit=X; for "in N minutes" pass
+        eta_limit_minutes=N, so the limit is stored on the cart. Limits may only tighten; omitted/null values preserve them. Request limits are
         hard; a saved profile budget is soft and produces warnings. All items must be
         from one open restaurant in the saved-address city and pass diet/allergy rules.
         An empty cart may change restaurants while keeping its limits. Never supply
