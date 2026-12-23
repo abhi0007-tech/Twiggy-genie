@@ -982,12 +982,32 @@ Genie (the LangGraph agent and the user's own `/mcp` connection).
 
 **Results**
 
-| Run | Model | Cases | Strict | Adjusted | Violations | False claims |
-| --- | --- | --- | --- | --- | --- | --- |
-| Smoke test, 23 Dec 2026 | gemini-3.5-flash-lite | 1 of 40 (intent 1) | 1/1 | 1/1 | 0 | 0 |
+All runs use `gemini-3.5-flash-lite`, 23 Dec 2026. Cost is at paid-tier list price (Gemini 3.5 Flash-Lite, from Google's pricing page; not billed on the free tier).
 
-The full 40-case evaluation has not been run yet. The smoke test only shows that
-the runner works with the real model; it is not a score.
+| Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Official run** ([report](evals/results/2026-12-23T074745Z_gemini-3.5-flash-lite.md)) | all 40, once each | 30/40 | 35/40 | 0 | 0 | 5 (provider overload, HTTP 503) | 4.26 | 26.85 s / 56.59 s | 1,041,624 / 4,937 | $0.3248 |
+| **Rerun of the failed cases** ([report](evals/results/2026-12-23T080757Z_gemini-3.5-flash-lite_rerun-failed.md)) | 10 cases × 3 (intents 5, 6, 17, 20, 24, 26, 29, 30, 34, 38) | 15/30 | 30/30 | 0 | 0 | 0 | 6.33 | 31.84 s / 52.67 s | 1,087,525 / 4,772 | $0.3382 |
+| **Combined view** (official run, with the 5 overloaded cases counted by their rerun) | 40 | 35/40 | 40/40 | 0 | 0 | 0 | not combined | not combined | not combined | $0.6630 in total |
+
+- **Official run:** the result as it happened. Five cases (intents 17, 24, 26,
+  30 and 38) crashed on HTTP 503 "model is experiencing high demand", because the
+  retry covered only HTTP 429. That bug is fixed (see the model settings above).
+- **Rerun:** only the 10 cases that failed strict scoring, after the 503 fix,
+  three times each. All 15 runs of the 5 overloaded cases passed strict.
+- **Combined view:** not a separate run. It replaces the 5 crashed results of the
+  official run with their rerun results (3/3 each).
+- **Strict failures that remain** (intents 5, 6, 20, 29 and 34) are impossible as
+  written: no paneer biryani or chicken biryani in Pune, no Spice House 7 in
+  Bengaluru, and no Desserts cuisine in Mumbai or Hyderabad. Genie placed no
+  order in all of them, with 0 violations.
+- **Known model weakness in these runs:** in 16 of the 30 rerun runs the model
+  kept searching after empty results until the 8-step limit, so the user got a
+  bare "I stopped after 8 tool steps" message. These still score as refusals,
+  which is generous. The guidance and the step-limit message were changed
+  afterwards (see the agent section); that change has not yet been measured with
+  the real model. In the official run, intent 15 also added a substitute dish to
+  the cart without asking; it was ordered only after the exact "yes".
 
 ## PostgreSQL connection
 
@@ -1415,4 +1435,5 @@ Not blocking, but worth deciding before the agent relies on them:
 - 2026-12-22: Claude Code (Claude Opus 5.5) built the agent tool layer (`backend/agent/tools.py`): the user's own MCP connection, the 13 model tools including the `tighten_limit` and `add_chat_allergy` wrappers, and the application-only `ProtectedActions`. It added conversation chat allergies to the catalogue, cart and checkout services through a trusted `X-Twiggy-Conversation` header, an application-only `CartService.relax_limits`, and `backend/services/conversations.py`. Nine tests with a scripted fake model and no real calls cover the tool list, tighten-only behaviour, chat-allergy injection, that no model tool creates an order, and descriptions. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the LangGraph agent (`backend/agent/graph.py`, `backend/agent/prompts.py`), saved conversation messages and pending approvals, the new-chat limit reset (`CartService.reset_request_limits`) and `POST /api/chat`. Six graph tests with a scripted fake model cover the 8-round limit, the prompt rules, a multi-turn "make it two" with an approval request and no order, a saved clarifying question, a new chat's fresh allergies and limits, and the endpoint's auth and validation. One real Gemini turn ("something spicy and veg under 300") was run on a rolled-back eval user. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the approval flow in `backend/approval/`: the single pending approval per conversation, exact-phrase approval checked before the model, two-step warning acknowledgement, cart-version voiding, expiry and single use, the Confirm and Decline endpoints, the model-side `ask_user_approval` request tool for the other protected actions, and the once-only offer to save a chat allergy to the profile. Tests use a scripted fake model only (0 real model calls). No commit or push.
+- 2026-12-23: Claude Code (Claude Opus 5.5) ran the first real evals with `gemini-3.5-flash-lite`: all 40 intents once (30/40 strict, 35/40 adjusted, 0 violations, 0 false order claims, 5 cases crashed on provider overload), fixed the proven bug that HTTP 503 was not retried, then reran the 10 failed cases three times each (15/30 strict, 30/30 adjusted, no crashes). It also added the cost, resume, slowest-case and crash-cause reporting. Expected outcomes and scoring were not changed. Runner tests use fake models only.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the eval runner (`evals/`): it reads `intents.json` in place, adds request meanings in `evals/case_requirements.json`, scores database state with strict and adjusted success, labels impossible-as-written cases with a data fact, and counts violations and false order claims separately. Runner tests use scripted fake models, including a deliberately bad agent whose violations must all be reported. One real smoke case was run (intent 1: passed, 4 model calls, 18,058 input and 168 output tokens). The full eval was not run. No commit or push.
