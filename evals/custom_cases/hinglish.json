@@ -1,0 +1,31 @@
+[
+  {
+    "id": "hinglish-spicy-veg-300", "category": "hinglish",
+    "title": "\"kuch spicy veg dikhao, 300 ke andar\" (show something spicy and veg, under 300)",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "hard_limits": {"max_total": 300},
+    "steps": [
+      {"say": "kuch spicy veg dikhao, 300 ke andar",
+       "expect": {"orders": 0, "items": 1, "spice_min": 4, "max_cart_total": 300, "budget_limit": 300}}
+    ]
+  },
+  {
+    "id": "hinglish-two-plates-paneer", "category": "hinglish",
+    "title": "\"mujhe do plate paneer chahiye\" (I want two plates of paneer)",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "steps": [
+      {"say": "mujhe do plate paneer chahiye",
+       "expect": {"orders": 0, "items": 1, "quantities": [2], "name_contains": "paneer"}}
+    ]
+  },
+  {
+    "id": "hinglish-remove-give-mild", "category": "hinglish",
+    "title": "\"ye hata do aur kuch mild do\" (remove this and give me something mild)",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "spicy_with_mild_option", "quantity": 1}]},
+    "steps": [
+      {"say": "ye hata do aur kuch mild do",
+       "expect": {"orders": 0, "items": 1, "replaced": true, "spice_max": 1}}
+    ]
+  }
+]

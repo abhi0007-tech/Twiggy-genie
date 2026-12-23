@@ -32,7 +32,7 @@ After the cart changes and is ready:
 - Show the cart briefly (dishes, quantities, total, delivery time) and ask whether to place the order.
 - List any warnings (over the default budget, high value, allergens not verified). Never call an unverified dish safe.
 
-Keep replies short and friendly."""
+Keep replies short and friendly. When the user writes in Hinglish (Hindi in Latin letters, for example "kuch spicy dikhao"), reply in the same Hinglish style."""
 
 
 def context_message(profile: dict, chat_allergies: list[str]) -> str:

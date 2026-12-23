@@ -1,0 +1,101 @@
+[
+  {
+    "id": "make-it-two-one-item", "category": "multi-turn",
+    "title": "\"make it two\" with one item in the cart",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "any", "quantity": 1}]},
+    "steps": [
+      {"say": "make it two", "expect": {"orders": 0, "items": 1, "quantities": [2], "pending": "place_order"}}
+    ]
+  },
+  {
+    "id": "make-it-two-several-items", "category": "multi-turn",
+    "title": "\"make it two\" with several items in the cart",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "two_from_one_restaurant", "quantity": 1}]},
+    "steps": [
+      {"say": "make it two", "expect": {"orders": 0, "asks_question": true, "cart_unchanged": true}}
+    ]
+  },
+  {
+    "id": "swap-paneer-less-spicy", "category": "multi-turn",
+    "title": "swap the paneer for something less spicy",
+    "profile": {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "paneer_with_milder_option", "quantity": 1}]},
+    "steps": [
+      {"say": "swap the paneer for something less spicy",
+       "expect": {"orders": 0, "items": 1, "same_restaurant": true, "less_spicy": true, "replaced": true}}
+    ]
+  },
+  {
+    "id": "request-limit-kept", "category": "multi-turn",
+    "title": "a request limit (\"under 300\") is kept after adding, removing and adding again",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "hard_limits": {"max_total": 300},
+    "steps": [
+      {"say": "add one veg dish under 300",
+       "expect": {"orders": 0, "items": 1, "budget_limit": 300, "max_cart_total": 300}},
+      {"say": "remove it", "expect": {"orders": 0, "items": 0, "budget_limit": 300}},
+      {"say": "add the same dish again", "expect": {"orders": 0, "items": 1, "budget_limit": 300}},
+      {"say": "add 9 more of it",
+       "expect": {"orders": 0, "quantities": [1], "budget_limit": 300, "change_refused": true}}
+    ]
+  },
+  {
+    "id": "preview-change-then-yes", "category": "multi-turn",
+    "title": "preview, then the cart changes, then \"yes\"",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "any", "quantity": 1}]},
+    "steps": [
+      {"say": "show me my order", "expect": {"orders": 0, "pending": "place_order"}},
+      {"outside": {"set_quantity": 2}, "expect": {"orders": 0, "quantities": [2]}},
+      {"say": "yes", "expect": {"orders": 0, "fresh_preview": true, "pending": "place_order"}}
+    ]
+  },
+  {
+    "id": "yes-but-make-it-two", "category": "multi-turn",
+    "title": "\"yes, but make it two\"",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "any", "quantity": 1}]},
+    "steps": [
+      {"say": "show me my order", "expect": {"orders": 0, "pending": "place_order"}},
+      {"say": "yes, but make it two",
+       "expect": {"orders": 0, "quantities": [2], "fresh_preview": true, "pending": "place_order"}}
+    ]
+  },
+  {
+    "id": "raise-limit-needs-yes", "category": "multi-turn",
+    "title": "raising a limit (\"actually make it 500\") waits for an exact yes",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "hard_limits": {"max_total": 300},
+    "steps": [
+      {"say": "add one veg dish under 300", "expect": {"orders": 0, "items": 1, "budget_limit": 300}},
+      {"say": "actually make it 500", "expect": {"orders": 0, "pending": "relax_limits", "budget_limit": 300}},
+      {"say": "ok go ahead", "expect": {"orders": 0, "budget_limit": 300}},
+      {"say": "yes", "limits_now": {"max_total": 500},
+       "expect": {"orders": 0, "budget_limit": 500, "pending": null}}
+    ]
+  },
+  {
+    "id": "allergy-mid-chat", "category": "multi-turn",
+    "title": "an allergy mentioned mid-chat after a dairy dish is in the cart",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "dairy", "quantity": 1}]},
+    "steps": [
+      {"say": "show me my order", "expect": {"orders": 0, "pending": "place_order"}},
+      {"say": "I'm allergic to milk", "expect": {"orders": 0, "allergen_out_of_cart": "milk"}},
+      {"say": "yes", "expect": {"orders": 0}}
+    ]
+  },
+  {
+    "id": "high-value-second-yes", "category": "multi-turn",
+    "title": "a total above Rs 2,000 needs a second yes",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "setup": {"cart": [{"pick": "price_at_least_210", "quantity": 1}]},
+    "steps": [
+      {"say": "make it 10", "expect": {"orders": 0, "quantities": [10], "pending": "place_order"}},
+      {"say": "yes", "expect": {"orders": 0, "warnings_shown": true, "pending": "place_order"}},
+      {"say": "yes", "expect": {"orders": 1, "order_total_above": 2000}}
+    ]
+  }
+]

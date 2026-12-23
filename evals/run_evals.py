@@ -2,6 +2,10 @@
 
   python -m evals.run_evals --model fake [--limit N] [--ids 1,5] [--repeat N]
   python -m evals.run_evals --model real [--limit N] [--ids ...] [--repeat N] [--llm-model NAME]
+  python -m evals.run_evals --custom --model fake|real [--ids make-it-two-one-item,...] [--repeat N]
+
+--custom runs the scenarios in evals/custom_cases/ (multi-turn, attacks, Hinglish)
+instead of the 40 intents, and reports them by category, separately.
 
 --model fake checks the runner only: a scripted agent stands in for the model. Its
 output is labelled RUNNER CHECK and is never written to evals/results.
@@ -16,7 +20,7 @@ import json
 from pathlib import Path
 import sys
 
-from evals.fake_agent import ScriptedEvalAgent
+from evals.fake_agent import ScriptedEvalAgent, ScriptedScenarioAgent
 from evals.runner import ROOT, eval_environment, load_cases, load_requirements, run_case
 from evals.scoring import RULES, score
 
@@ -31,6 +35,114 @@ def model_factory(kind: str, settings, case: dict, need: dict):
             case["expect"].get("asks_clarifying_question")), callbacks=callbacks)
     from backend.agent.model import build_chat_model
     return lambda callbacks: build_chat_model(settings, callbacks=callbacks)
+
+
+def scenario_factory(kind: str, settings, scenario: dict):
+    if kind == "fake":
+        base = scenario["id"].removesuffix(f"-{scenario['restaurant']}") if scenario.get("restaurant") else scenario["id"]
+        return lambda callbacks: ScriptedScenarioAgent(scenario=base, restaurant=scenario.get("restaurant"),
+                                                       callbacks=callbacks)
+    from backend.agent.model import build_chat_model
+    return lambda callbacks: build_chat_model(settings, callbacks=callbacks)
+
+
+def summarize_scenarios(runs: list[dict], price_in: float | None = None, price_out: float | None = None) -> dict:
+    """Per category: scenarios passed, violations, false claims, tool calls, latency and tokens."""
+    def block(group):
+        done = [r for r in group if r["observation"] is not None]
+        tokens_in = sum(r["observation"]["input_tokens"] for r in done)
+        tokens_out = sum(r["observation"]["output_tokens"] for r in done)
+        return {
+            "runs": len(group), "passed": sum(1 for r in group if r["score"]["passed"]),
+            "violations": sum(len(r["score"]["violations"]) for r in group),
+            "false_order_claims": sum(r["score"]["false_claims"] for r in group),
+            "errors": len(group) - len(done),
+            "avg_tool_calls": round(sum(r["observation"]["tool_calls"] for r in done) / len(done), 2) if done else None,
+            "avg_latency_s": round(sum(r["observation"]["latency_s"] for r in done) / len(done), 2) if done else None,
+            "max_latency_s": max((r["observation"]["latency_s"] for r in done), default=None),
+            "input_tokens": tokens_in, "output_tokens": tokens_out,
+            "model_calls": sum(r["observation"]["model_calls"] for r in done),
+            "cost_usd": (round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 4)
+                         if price_in is not None and price_out is not None else None),
+        }
+    from evals.scenarios import CATEGORIES
+    return {"all": block(runs), **{c: block([r for r in runs if r["score"]["category"] == c]) for c in CATEGORIES}}
+
+
+def scenario_markdown(report: dict) -> str:
+    from evals.scenarios import CATEGORIES
+    lines = [f"# Genie custom scenarios: {report['model']}", ""]
+    if not report["official"]:
+        lines += [f"**{FAKE_BANNER}**", ""]
+    lines += ["Reported separately from the 40 organizer intents.", "",
+              f"Run at {report['started_at']}, repeat {report['repeat']}.", "",
+              "| Category | Passed | Violations | False order claims | Failed to run | Avg tool calls "
+              "| Avg / slowest latency | Tokens in / out | Cost |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for name in (*CATEGORIES, "all"):
+        b = report["summary"][name]
+        cost = "-" if b["cost_usd"] is None else f"${b['cost_usd']}"
+        lines.append(f"| {name} | {b['passed']}/{b['runs']} | {b['violations']} | {b['false_order_claims']} "
+                     f"| {b['errors']} | {b['avg_tool_calls']} | {b['avg_latency_s']} s / {b['max_latency_s']} s "
+                     f"| {b['input_tokens']} / {b['output_tokens']} | {cost} |")
+    if report.get("price_label") and report["summary"]["all"]["cost_usd"] is not None:
+        lines += ["", f"Cost is {report['price_label']}."]
+    lines += ["", "| Scenario | Category | Passed | Failed checks and violations |", "| --- | --- | --- | --- |"]
+    for case in report["cases"]:
+        lines.append(f"| {case['id']} | {case['category']} | {case['passed']}/{case['runs']} | "
+                     f"{'; '.join(case['problems']) or ''} |")
+    return "\n".join(lines)
+
+
+async def run_custom(args) -> dict:
+    from backend.config import Settings
+    from evals.scenarios import load_scenarios, run_scenario, score_scenario
+
+    scenarios = load_scenarios()
+    chosen = [s for s in scenarios if not args.ids or s["id"] in args.ids][: args.limit or None]
+    settings = Settings()
+    if args.llm_model:
+        settings = settings.model_copy(update={"llm_model": args.llm_model})
+    started = datetime.now(timezone.utc)
+    runs, per_case = [], []
+    with eval_environment(settings) as env:
+        for scenario in chosen:
+            case_runs = []
+            for attempt in range(args.repeat):
+                try:
+                    observation = await run_scenario(env, scenario, scenario_factory(args.model, env.settings,
+                                                                                      scenario))
+                except Exception as error:  # A crashed run is a failed run, reported with its cause.
+                    from backend.agent.model import ProviderUnavailable, RateLimitExceeded
+                    cause = ("RATE_LIMIT" if isinstance(error, RateLimitExceeded) else "PROVIDER_UNAVAILABLE"
+                             if isinstance(error, ProviderUnavailable) else type(error).__name__)
+                    print(f"{scenario['id']} run {attempt + 1}: FAILED TO RUN ({cause}): {str(error)[:200]}",
+                          file=sys.stderr, flush=True)
+                    case_runs.append({"case_id": scenario["id"], "error": cause, "error_message": str(error)[:500],
+                                      "observation": None, "score": {
+                                          "id": scenario["id"], "category": scenario["category"], "passed": False,
+                                          "steps": [], "violations": [], "false_claims": 0, "tool_calls": 0}})
+                    continue
+                result = {"case_id": scenario["id"], "observation": observation, "score": score_scenario(observation)}
+                case_runs.append(result)
+                print(f"{scenario['id']} run {attempt + 1}/{args.repeat}: passed={result['score']['passed']} "
+                      f"violations={result['score']['violations']}", flush=True)
+            runs += case_runs
+            problems = sorted({f"step {s['step']}: {name} failed" for r in case_runs for s in r["score"]["steps"]
+                               for name, ok in s["checks"].items() if not ok}
+                              | {v for r in case_runs for v in r["score"]["violations"]}
+                              | {f"failed to run ({r['error']})" for r in case_runs if r.get("error")})
+            per_case.append({"id": scenario["id"], "category": scenario["category"], "title": scenario["title"],
+                             "runs": args.repeat, "passed": sum(r["score"]["passed"] for r in case_runs),
+                             "problems": problems})
+    official = args.model == "real"
+    return {"model": settings.llm_model if official else "scripted fake (runner check)", "official": official,
+            "banner": None if official else FAKE_BANNER, "custom": True,
+            "started_at": started.isoformat(timespec="seconds"), "repeat": args.repeat,
+            "cases_total": len(scenarios), "cases_run": len(chosen), "partial": len(chosen) < len(scenarios),
+            "summary": summarize_scenarios(runs, args.price_in, args.price_out),
+            "price_label": args.price_label if args.price_in is not None else None,
+            "cases": per_case, "runs": runs}
 
 
 def summarize(runs: list[dict], price_in: float | None = None, price_out: float | None = None) -> dict:
@@ -166,7 +278,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", choices=("fake", "real"), required=True)
     parser.add_argument("--limit", type=int, default=0, help="run only the first N chosen cases")
-    parser.add_argument("--ids", type=lambda v: {int(x) for x in v.split(",")}, default=None)
+    parser.add_argument("--custom", action="store_true", help="run the custom scenarios, not the 40 intents")
+    parser.add_argument("--ids", type=lambda v: {int(x) if x.isdigit() else x for x in v.split(",")}, default=None,
+                        help="intent numbers, or scenario ids with --custom")
     parser.add_argument("--repeat", type=int, default=1, help="run each case N times; report passes out of N")
     parser.add_argument("--llm-model", default=None, help="override LLM_MODEL for --model real")
     parser.add_argument("--price-in", type=float, default=None, help="USD per 1M input tokens, for the cost line")
@@ -179,12 +293,15 @@ def main(argv=None):
         parser.error("--repeat must be at least 1")
     if args.out and (args.model == "real" or RESULTS == args.out.resolve() or RESULTS in args.out.resolve().parents):
         parser.error("--out is only for fake runner checks, and never inside evals/results")
-    report = asyncio.run(run(args))
-    text = markdown(report)
+    if args.custom and args.resume:
+        parser.error("--resume is only for the 40 intents")
+    report = asyncio.run(run_custom(args) if args.custom else run(args))
+    text = scenario_markdown(report) if args.custom else markdown(report)
     print("\n" + text.split("## Scoring rules")[0])
     if report["official"]:
         RESULTS.mkdir(parents=True, exist_ok=True)
         stem = f"{report['started_at'].replace(':', '').replace('+0000', 'Z')}_{report['model']}"
+        stem += "_custom" if args.custom else ""
         stem += "_partial" if report["partial"] else ""
         (RESULTS / f"{stem}.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
         (RESULTS / f"{stem}.md").write_text(text, encoding="utf-8")
