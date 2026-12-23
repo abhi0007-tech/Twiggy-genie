@@ -9,9 +9,13 @@ export function RequireAuth() {
   return <Outlet />
 }
 
-/** Login and registration: a signed-in user goes straight to the workspace. */
+/** Login and registration: a signed-in user goes back where they were headed, or home. */
 export function PublicOnly() {
   const { session } = useAuth()
-  if (session) return <Navigate to="/" replace />
+  const location = useLocation()
+  if (session) {
+    const from = location.state?.from
+    return <Navigate to={typeof from === 'string' && from.startsWith('/') ? from : '/'} replace />
+  }
   return <Outlet />
 }

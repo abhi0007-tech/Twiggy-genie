@@ -1,9 +1,10 @@
+@import "@fontsource-variable/plus-jakarta-sans";
 @import "tailwindcss";
 
 /* Brand tokens (design/UI_SPEC.md). Orange #F56820 is decorative only: it is
    3.05:1 on white, so text and filled buttons use brand-strong (5.19:1). */
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, "Noto Sans", sans-serif;
 
   --color-canvas: #fff8ed;
