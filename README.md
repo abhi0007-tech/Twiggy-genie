@@ -1084,7 +1084,7 @@ development Neon checks:
 .\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short
 ```
 
-The full suite takes about 24 minutes against the Neon database and needs a stable network. The last full run passed: 801 tests in about 24 minutes.
+The full suite takes about 27 minutes against the Neon database and needs a stable network. The last full run passed: 850 tests in about 27 minutes.
 
 If Windows denies access to pytest's system temporary directory, pass a fresh
 workspace-local directory with `--basetemp`:
