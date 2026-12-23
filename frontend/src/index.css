@@ -1,1 +1,62 @@
 @import "tailwindcss";
+
+/* Brand tokens (design/UI_SPEC.md). Orange #F56820 is decorative only: it is
+   3.05:1 on white, so text and filled buttons use brand-strong (5.19:1). */
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+
+  --color-canvas: #fff8ed;
+  --color-surface: #fffcf7;
+  --color-line: #e8d4bf;
+  --color-ink: #241910;
+  --color-muted: #746251;
+  --color-brand: #f56820;
+  --color-brand-strong: #b94a0b;
+  --color-brand-deep: #9a3f0a;
+  --color-brand-pale: #fce5d4;
+  --color-success: #407a26;
+  --color-success-pale: #edf5e8;
+  --color-warning: #a85c12;
+  --color-warning-pale: #fdf1e1;
+  --color-danger: #b42318;
+  --color-danger-pale: #fdecea;
+
+  --radius-card: 1rem;
+  --radius-field: 0.625rem;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #root {
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-brand-strong);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

@@ -1,0 +1,68 @@
+// One function per existing backend route (backend/api/*.py). Identity always comes
+// from the bearer token; no call sends a user ID.
+import { ApiError, request, streamEvents } from './client.js'
+
+/** @typedef {import('./contract.js').AuthTokens} AuthTokens */
+
+const path = (value) => encodeURIComponent(value)
+
+export const authApi = {
+  /** POST /api/auth/login -> AuthTokens (401 on a wrong email or password). */
+  login: (email, password) => request('/api/auth/login', { method: 'POST', body: { email, password } }),
+  /** POST /api/auth/register -> AuthTokens (409 if the email is taken; password 8-128 chars). */
+  register: (email, password) => request('/api/auth/register', { method: 'POST', body: { email, password } }),
+}
+
+export const profileApi = {
+  /** GET /api/profile. Resolves to null when no profile is saved yet (HTTP 404). */
+  async get(token) {
+    try {
+      return await request('/api/profile', { token })
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null
+      throw error
+    }
+  },
+  /** PUT /api/profile with {diet, allergens, default_budget}. */
+  save: (token, profile) => request('/api/profile', { method: 'PUT', token, body: profile }),
+}
+
+export const addressApi = {
+  list: (token) => request('/api/addresses', { token }),
+  create: (token, address) => request('/api/addresses', { method: 'POST', token, body: address }),
+  update: (token, id, address) => request(`/api/addresses/${path(id)}`, { method: 'PUT', token, body: address }),
+  remove: (token, id) => request(`/api/addresses/${path(id)}`, { method: 'DELETE', token }),
+}
+
+export const catalogueApi = {
+  /** GET /api/restaurants/search: text matches dish and restaurant names. */
+  search: (token, filters, { signal } = {}) => request('/api/restaurants/search', { token, query: filters, signal }),
+  /** GET /api/restaurants/{id}/menu */
+  menu: (token, restaurantId, addressId) =>
+    request(`/api/restaurants/${path(restaurantId)}/menu`, { token, query: { address_id: addressId } }),
+}
+
+export const chatApi = {
+  /** POST /api/chat. Omit conversationId to start a new conversation. */
+  send: (token, message, conversationId) =>
+    request('/api/chat', {
+      method: 'POST',
+      token,
+      body: conversationId ? { message, conversation_id: conversationId } : { message },
+    }),
+  /** POST /api/chat/{id}/approve: runs the server's stored pending approval only. */
+  approve: (token, conversationId, acknowledgeWarnings = false) =>
+    request(`/api/chat/${path(conversationId)}/approve`, {
+      method: 'POST',
+      token,
+      body: { acknowledge_warnings: acknowledgeWarnings },
+    }),
+  /** POST /api/chat/{id}/decline */
+  decline: (token, conversationId) => request(`/api/chat/${path(conversationId)}/decline`, { method: 'POST', token }),
+}
+
+export const ordersApi = {
+  /** GET /api/orders/{id}/events: `status` events until DELIVERED or CANCELLED. */
+  streamStatus: (token, orderId, { signal, onEvent }) =>
+    streamEvents(`/api/orders/${path(orderId)}/events`, { token, signal, onEvent }),
+}
