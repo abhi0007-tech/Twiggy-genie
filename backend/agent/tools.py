@@ -7,7 +7,7 @@ module only chooses which callables exist for the model and which are kept for
 trusted application code.
 """
 import json
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import httpx
@@ -31,7 +31,7 @@ MODEL_MCP_TOOLS = (
     "search_restaurants", "get_menu", "view_cart", "add_to_cart", "update_cart_item", "remove_from_cart",
     "replace_cart_item", "preview_order", "track_order", "list_orders", "get_user_profile",
 )
-WRAPPER_TOOLS = ("tighten_limit", "add_chat_allergy")
+WRAPPER_TOOLS = ("tighten_limit", "ask_user_approval", "add_chat_allergy")
 MODEL_TOOL_NAMES = MODEL_MCP_TOOLS + WRAPPER_TOOLS
 # Spend money, undo the user's restrictions or need a user's click: never for the model.
 # update_cart_constraints is reached only through tighten_limit.
@@ -57,6 +57,42 @@ class AddChatAllergy(BaseModel):
 
     allergen: str = Field(min_length=1, max_length=conversations.MAX_ALLERGEN_LENGTH,
                           description="One allergen the user mentioned, e.g. peanuts, milk, sesame.")
+
+
+class AskUserApproval(BaseModel):
+    """A request the user must approve. Storing it runs nothing."""
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["clear_cart", "relax_limits", "cancel_order", "save_allergy_to_profile"]
+    budget_limit: Budget | None = Field(default=None, description="relax_limits: the new, higher budget in rupees.")
+    eta_limit_minutes: Minutes | None = Field(default=None,
+                                              description="relax_limits: the new, longer delivery limit in minutes.")
+    remove_budget_limit: bool = Field(default=False, description="relax_limits: remove the budget limit.")
+    remove_eta_limit: bool = Field(default=False, description="relax_limits: remove the delivery-time limit.")
+    order_id: UUID | None = Field(default=None, description="cancel_order: the order to cancel.")
+    allergen: str | None = Field(default=None, min_length=1, max_length=conversations.MAX_ALLERGEN_LENGTH,
+                                 description="save_allergy_to_profile: one allergen to save.")
+
+    @model_validator(mode="after")
+    def fields_match_action(self):
+        relax = (self.budget_limit is not None or self.eta_limit_minutes is not None
+                 or self.remove_budget_limit or self.remove_eta_limit)
+        needed = {"relax_limits": relax, "cancel_order": self.order_id is not None,
+                  "save_allergy_to_profile": self.allergen is not None, "clear_cart": True}[self.action]
+        if not needed:
+            raise ValueError("Give the fields this action needs.")
+        if self.remove_budget_limit and self.budget_limit is not None or (
+                self.remove_eta_limit and self.eta_limit_minutes is not None):
+            raise ValueError("Either change a limit or remove it, not both.")
+        return self
+
+
+ASK_USER_APPROVAL_DESCRIPTION = (
+    "Ask the user to approve an action you cannot do yourself: clear_cart (empty the cart; also needed to "
+    "switch to another restaurant), relax_limits (raise or remove the budget or delivery-time limit), "
+    "cancel_order, or save_allergy_to_profile. This only asks: nothing happens until the user presses "
+    "Confirm or replies yes. Never say it is done. Orders need no request: preview_order prepares the "
+    "order for the user to confirm.")
 
 
 def rejection(code: str, message: str) -> str:
@@ -122,6 +158,10 @@ class GenieTools:
                     "refused with LIMIT_LOOSENING_NOT_ALLOWED. Raising or removing a limit needs the "
                     "user's approval in the app; tell the user to use the button.")),
             StructuredTool.from_function(
+                coroutine=self._ask_user_approval, name="ask_user_approval", args_schema=AskUserApproval,
+                handle_tool_error=str, handle_validation_error=invalid_arguments,
+                description=ASK_USER_APPROVAL_DESCRIPTION),
+            StructuredTool.from_function(
                 coroutine=self._add_chat_allergy, name="add_chat_allergy", args_schema=AddChatAllergy,
                 handle_tool_error=str, handle_validation_error=invalid_arguments, description=(
                     "Record an allergy the user mentioned for this conversation. It applies at once to "
@@ -157,6 +197,12 @@ class GenieTools:
         if not ok:
             raise ToolException(text)
         return text
+
+    async def _ask_user_approval(self, **request) -> str:
+        from backend.approval.requests import ask_user
+
+        # Stores a request for the user to approve; it runs nothing.
+        return await ask_user(self._mcp, self._token, self._settings, self.conversation_id, request)
 
     def _store_allergy(self, allergen: str) -> list[str]:
         with database.get_session_factory()() as session:

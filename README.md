@@ -818,14 +818,16 @@ report it as passes out of tries.
 `backend/agent/tools.py` connects Genie to `/mcp` with the user's own token,
 through the LangChain adapter, like any external assistant.
 
-- **Tools the model gets (13):** `search_restaurants`, `get_menu`, `view_cart`,
+- **Tools the model gets (14):** `search_restaurants`, `get_menu`, `view_cart`,
   `add_to_cart`, `update_cart_item`, `remove_from_cart`, `replace_cart_item`,
-  `preview_order`, `track_order`, `list_orders`, `get_user_profile`, plus two
+  `preview_order`, `track_order`, `list_orders`, `get_user_profile`, plus three
   wrappers:
   - `tighten_limit` goes through `update_cart_constraints`, which refuses any
     looser value.
   - `add_chat_allergy` adds an allergy for this conversation only. It can't
     remove one.
+  - `ask_user_approval` asks the user to approve a protected action (see
+    Approvals). It runs nothing.
 - **Never given to the model:** `place_order`, `cancel_order`, `clear_cart`,
   `update_cart_constraints`, and any way to raise or remove a limit or save to the
   profile. A call to any other tool name is refused with `TOOL_NOT_AVAILABLE`.
@@ -860,8 +862,8 @@ through the LangChain adapter, like any external assistant.
   Safety still comes from the services, not from the prompt.
 - **Approval:** after a cart change, the application (not the model) previews
   the order, shows the cart and asks whether to place it. The pending approval is
-  saved on the conversation. The graph never places an order. Placing it after
-  the user's Confirm is not wired yet.
+  saved on the conversation. The graph never places an order; see Approvals
+  below.
 - **Conversations:** every user message, tool call, tool result and reply is
   saved in `messages`, and recent history is replayed on the next turn, so
   "make it two" works.
@@ -879,6 +881,57 @@ through the LangChain adapter, like any external assistant.
   - A missing model setting or a rate limit returns 503 with
     `LLM_NOT_CONFIGURED` or `LLM_RATE_LIMITED`.
   - Text arrives as one chunk per model reply; token streaming isn't done yet.
+
+### Approvals
+
+`backend/approval/` decides approvals in application code. The model never runs a
+protected action.
+
+- **One pending approval per conversation.** It is stored on the conversation
+  with its action, payload, cart version, expiry and used time. A new request
+  replaces the old one.
+  - An order approval comes from an order preview. That's either the model's
+    `preview_order` call or the app's own preview after a cart change. It stores
+    the confirmation ID and warning codes.
+  - Any cart change voids it: the stored cart version must still match.
+- **What counts as approval:** every user message is checked in code before the
+  model sees it.
+  - It counts only if the whole message is exactly `yes`, `confirm`, `haan`,
+    `yes please` or `confirm order`. Spaces at the ends, letter case and one
+    trailing `.` or `!` are ignored.
+  - It also only counts while something is pending.
+  - Anything else ("yes but make it two", "yes, add a drink", or a "yes" with
+    nothing pending) goes to the model as a normal message.
+- **Warnings:** the first approval of a preview with warnings only lists them
+  in plain words. A second exact yes, or Confirm with the box ticked,
+  acknowledges them. Code then calls `place_order` with the stored confirmation
+  ID and the stored warning codes.
+- **Expired, used or changed:** an approval that expired, was already used, or
+  was made for an older cart runs nothing. Genie says why in plain words and
+  prepares a new preview when the cart is ready.
+- **Buttons:**
+  - `POST /api/chat/{conversation_id}/approve` is Confirm. Its optional body
+    `{"acknowledge_warnings": true}` is the ticked box.
+  - `POST /api/chat/{conversation_id}/decline` is Decline.
+  - Both act only on that conversation's stored approval and take no ID or
+    amount. Another user's conversation returns 404 `CONVERSATION_NOT_FOUND`.
+- **Other protected actions:** clear cart (also needed to switch restaurant),
+  raise or remove a limit, `cancel_order`, and save an allergy to the profile.
+  - The model can only ask for these with the `ask_user_approval` tool, which
+    stores the request and runs nothing.
+  - The user sees what will happen, then approves the same way (exact yes or
+    Confirm).
+  - Cancelling is checked against the user's own orders first.
+- **After the order:**
+  - A successful order clears the cart and its request limits (in the checkout
+    service), clears the pending approval and returns an `order_placed` event.
+  - A failed `place_order` keeps the cart and limits and reports the error code
+    in plain words.
+- **Allergy offer:** when an allergy is first said in a chat, Genie offers once
+  to save it to the profile. Saving needs approval and only ever adds an
+  allergy.
+- New events: `warnings`, `approval_invalid`, `order_placed`, `action_done`,
+  `action_failed`, `declined`, `offer`.
 
 ## PostgreSQL connection
 
@@ -1305,3 +1358,4 @@ Not blocking, but worth deciding before the agent relies on them:
 - 2026-12-22: Claude Code (Claude Opus 5.5) connected the agent model: installed `langchain-google-genai` 4.6.1 (pip check clean; mcp, adapter and langgraph pins unchanged), added `backend/agent/model.py` (settings checks, per-call token usage, 429 wait-and-retry with a clear limit error), listed the key's models to find `gemini-3.5-flash-lite`, and made two real calls: one typed test tool call and one call that passed all 15 MCP tool schemas (both accepted). Because that model uses fixed sampling, it no longer sends temperature, and README notes that results vary between runs. All automated tests use a scripted fake model.
 - 2026-12-22: Claude Code (Claude Opus 5.5) built the agent tool layer (`backend/agent/tools.py`): the user's own MCP connection, the 13 model tools including the `tighten_limit` and `add_chat_allergy` wrappers, and the application-only `ProtectedActions`. It added conversation chat allergies to the catalogue, cart and checkout services through a trusted `X-Twiggy-Conversation` header, an application-only `CartService.relax_limits`, and `backend/services/conversations.py`. Nine tests with a scripted fake model and no real calls cover the tool list, tighten-only behaviour, chat-allergy injection, that no model tool creates an order, and descriptions. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the LangGraph agent (`backend/agent/graph.py`, `backend/agent/prompts.py`), saved conversation messages and pending approvals, the new-chat limit reset (`CartService.reset_request_limits`) and `POST /api/chat`. Six graph tests with a scripted fake model cover the 8-round limit, the prompt rules, a multi-turn "make it two" with an approval request and no order, a saved clarifying question, a new chat's fresh allergies and limits, and the endpoint's auth and validation. One real Gemini turn ("something spicy and veg under 300") was run on a rolled-back eval user. No commit or push.
+- 2026-12-23: Claude Code (Claude Opus 5.5) built the approval flow in `backend/approval/`: the single pending approval per conversation, exact-phrase approval checked before the model, two-step warning acknowledgement, cart-version voiding, expiry and single use, the Confirm and Decline endpoints, the model-side `ask_user_approval` request tool for the other protected actions, and the once-only offer to save a chat allergy to the profile. Tests use a scripted fake model only (0 real model calls). No commit or push.

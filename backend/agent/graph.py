@@ -3,12 +3,12 @@
 The model proposes; application code authorizes. The graph only has the model-safe
 tools from GenieTools, so it can never place, cancel or clear anything. After a
 ready cart change, application code (not the model) prepares a preview and raises
-an approval request; placing the order stays with trusted approval code.
+an approval request. An exact approval phrase never reaches the model: the
+approval flow in backend/approval runs the stored action instead.
 """
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from datetime import datetime
 import json
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
@@ -23,6 +23,8 @@ from backend import database
 from backend.agent.model import invoke_with_retry
 from backend.agent.prompts import SYSTEM_PROMPT, context_message
 from backend.agent.tools import GenieTools, call_mcp
+from backend.approval import flow, store
+from backend.approval.rules import is_exact_approval
 from backend.config import Settings
 from backend.services import conversations
 
@@ -149,12 +151,25 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
             history = _history(conversations.recent_messages(session, user.token, settings, current,
                                                              HISTORY_MESSAGES))
             allergies = list(conversations.owned_conversation(session, user.token, settings, current).chat_allergies)
+            # Checked in code before the model sees the message: only an exact phrase, and
+            # only while something is pending, is approval. Anything else goes to the model.
+            approving = is_exact_approval(message) and store.read_pending(
+                session, user.token, settings, current) is not None
             conversations.save_message(session, user.token, settings, current, "user", message)
             session.commit()
-            return current, history, allergies
+            return current, history, allergies, approving
 
-    current, history, allergies = await run_in_threadpool(open_turn)
+    current, history, allergies, approving = await run_in_threadpool(open_turn)
     yield {"type": "conversation", "conversation_id": str(current)}
+
+    if approving:
+        reply, events = await flow.approve(user, current, settings=settings, connect=connect)
+        for event in events:
+            yield event
+        await flow.save_exchange(user, current, settings, None, reply)
+        yield {"type": "text", "content": reply}
+        yield {"type": "final", "content": reply, "conversation_id": str(current)}
+        return
 
     genie: GenieTools = await connect(user.token, current)
     ok, profile, _ = await call_mcp(genie._mcp["get_user_profile"], {})
@@ -165,6 +180,8 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
     final = ""
     cart_changed = False
     preview = None
+    asked = False  # The model asked for a protected action with ask_user_approval.
+    new_allergies: list[str] = []
     async for update in graph.astream({"messages": [*history, HumanMessage(content=message)], "rounds": 0},
                                       stream_mode="updates"):
         for node, change in update.items():
@@ -183,39 +200,47 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
                         cart_changed, preview = True, None
                     if item.status != "error" and item.name == "preview_order":
                         preview = json.loads(text_of(item)).get("data")
+                    if item.status != "error" and item.name == "ask_user_approval":
+                        asked = True
+                    if item.status != "error" and item.name == "add_chat_allergy":
+                        added = json.loads(text_of(item))["data"]["chat_allergies"]
+                        new_allergies = [word for word in added if word not in allergies]
                 elif isinstance(item, AIMessage):
                     final = text_of(item)
                     yield {"type": "text", "content": final}
 
     # Application code, not the model: a ready cart gets a preview and an approval request.
     approval = None
-    if cart_changed or preview:
-        if preview is None:
-            ok, cart, _ = await call_mcp(genie._mcp["view_cart"], {})
-            items = (cart.get("data") or {}).get("items", []) if ok else []
-            if items and all(item["safety"]["status"] != "blocked" for item in items):
-                ok, result, _ = await call_mcp(genie._mcp["preview_order"], {"request": {}})
-                preview = result.get("data") if ok else None
+    if asked:
+        # The model's request is already stored (it replaced any older one); show it.
+        pending = await flow.in_session(lambda session: store.read_pending(session, user.token, settings, current))
+        approval = flow.approval_event(pending) if pending else None
+    elif cart_changed or preview:
+        preview = preview or await flow.ready_preview(genie)
         if preview:
-            approval = {"type": "approval_request", "action": "place_order",
-                        "confirmation_id": preview["confirmation_id"], "total": preview["total"],
-                        "delivery_minutes": preview["delivery_minutes"], "expires_at": preview["expires_at"],
-                        "warning_codes": preview["warning_codes"],
-                        "items": [{"name": i["name"], "quantity": i["quantity"], "line_total": i["line_total"]}
-                                  for i in preview["items"]]}
+            approval = await flow.request_order(user, current, settings, preview)
+    if cart_changed and approval is None:
+        # Any cart change voids the old pending approval.
+        await flow.in_session(lambda session: store.clear_pending(session, user.token, settings, current))
+
+    # Offer once, when an allergy is first said in this chat, to save it to the profile.
+    saved = set(profile.get("allergens") or []) if ok else set()
+    offer = [word for word in new_allergies if word not in saved]
+    if offer:
+        final = (final + "\n\n" if final else "") + (
+            f"Would you like me to save {', '.join(offer)} to your profile too, so future chats know? "
+            "Just ask, and you'll confirm it.")
 
     def close_turn():
         with database.get_session_factory()() as session:
             for role, content, call_id in stored:
                 conversations.save_message(session, user.token, settings, current, role, content, call_id)
             conversations.save_message(session, user.token, settings, current, "assistant", final or "")
-            if approval:
-                conversations.request_approval(session, user.token, settings, current, "place_order", {
-                    "confirmation_id": approval["confirmation_id"], "warning_codes": approval["warning_codes"],
-                }, datetime.fromisoformat(approval["expires_at"]))
             session.commit()
 
     await run_in_threadpool(close_turn)
+    if offer:
+        yield {"type": "offer", "action": "save_allergy_to_profile", "allergens": offer}
     if approval:
         yield approval
     yield {"type": "final", "content": final, "conversation_id": str(current)}

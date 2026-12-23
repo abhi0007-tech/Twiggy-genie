@@ -33,7 +33,7 @@ from backend.tests.test_eval_mcp import create_eval, eval_app, serve_http  # noq
 EXPECTED_MODEL_TOOLS = {
     "search_restaurants", "get_menu", "view_cart", "add_to_cart", "update_cart_item", "remove_from_cart",
     "replace_cart_item", "preview_order", "track_order", "list_orders", "get_user_profile",
-    "tighten_limit", "add_chat_allergy",
+    "tighten_limit", "ask_user_approval", "add_chat_allergy",
 }
 FORBIDDEN = {"place_order", "cancel_order", "clear_cart", "update_cart_constraints"}
 
@@ -110,7 +110,7 @@ def test_tool_list_handed_to_the_model_is_exact_and_excludes_protected_actions(o
     model = ScriptedModel(messages=iter([AIMessage(content="ok")]))
     model.bind_tools(genie.model_tools)
     names = [tool.name for tool in model.bound_tools]
-    assert set(names) == EXPECTED_MODEL_TOOLS and len(names) == len(set(names)) == 13
+    assert set(names) == EXPECTED_MODEL_TOOLS and len(names) == len(set(names)) == 14
     assert tuple(names) == MODEL_TOOL_NAMES
     assert not FORBIDDEN & set(names) and NEVER_FOR_MODEL == FORBIDDEN
     for tool in model.bound_tools:
@@ -299,7 +299,8 @@ def test_no_model_reachable_function_creates_an_order_and_protected_actions_work
                 ("replace_cart_item", {"request": {"dish_id": first, "replacement_dish_id": second}})),
             say(("add_to_cart", {"request": {"dish_id": first, "quantity": 1}}),
                 ("remove_from_cart", {"request": {"dish_id": first}})),
-            say(("tighten_limit", {"eta_limit_minutes": 500}), ("add_chat_allergy", {"allergen": "sesame"})),
+            say(("tighten_limit", {"eta_limit_minutes": 500}), ("add_chat_allergy", {"allergen": "sesame"}),
+                ("ask_user_approval", {"action": "clear_cart"})),
             say(("view_cart", {}), ("preview_order", {"request": {}})),
             say(("list_orders", {}), ("track_order", {"request": {"order_id": str(uuid4())}})),
             # Every way the model might try to spend money or undo a restriction.
@@ -313,6 +314,9 @@ def test_no_model_reachable_function_creates_an_order_and_protected_actions_work
         preview = data(next(r for r in results if r.name == "preview_order"))
         assert set(preview["warning_codes"]) == {"ALLERGEN_UNVERIFIED", "OVER_DEFAULT_BUDGET"}
         assert [code(r) for r in results if r.name in FORBIDDEN] == ["TOOL_NOT_AVAILABLE"] * 4
+        # Asking only stores a request: the cart still holds its dish.
+        asked = data(next(r for r in results if r.name == "ask_user_approval"))
+        assert asked["status"] == "WAITING_FOR_USER" and data(await one(genie, "view_cart"))["items"]
         assert orders_for(session_scope, user_id) == 0
         with session_scope() as session:
             assert session.get(OrderConfirmation, UUID(preview["confirmation_id"])).used_at is None

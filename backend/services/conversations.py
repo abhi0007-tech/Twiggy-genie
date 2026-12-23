@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from backend.auth import resolve_current_user
 from backend.config import Settings
 from backend.guardrails import normalize_allergens
-from backend.models import Conversation, Message, OrderConfirmation
+from backend.models import Conversation, Message
 from backend.services.catalogue import CatalogueError
 
 
@@ -84,25 +84,26 @@ def save_message(session: Session, token: str, settings: Settings, conversation_
     return message
 
 
-def request_approval(session: Session, token: str, settings: Settings, conversation_id: UUID, action: str,
-                     payload: dict, expires_at: datetime) -> Conversation:
-    """Store the single pending approval for a conversation, replacing any earlier one.
+def save_allergy_to_profile(session: Session, token: str, settings: Settings, allergen: str) -> list[str]:
+    """Application-only, after the user approved: add one allergen to the saved profile.
 
-    Only trusted application code reads it back after the user's Confirm or exact "yes".
+    It only ever adds; there is no way to remove an allergy here.
     """
-    conversation = owned_conversation(session, token, settings, conversation_id, lock=True)
-    confirmation = session.scalar(select(OrderConfirmation).where(
-        OrderConfirmation.id == UUID(str(payload["confirmation_id"])),
-        OrderConfirmation.user_id == conversation.user_id))
-    if confirmation is None:
-        raise CatalogueError("CONFIRMATION_NOT_FOUND", "Confirmation not found.")
-    conversation.pending_action = action
-    conversation.pending_payload = payload
-    conversation.pending_cart_version = confirmation.cart_version
-    conversation.pending_expires_at = expires_at
-    conversation.pending_used_at = None
-    session.flush()
-    return conversation
+    from backend.models import UserProfile
+
+    if not isinstance(allergen, str) or not allergen.strip() or len(allergen) > MAX_ALLERGEN_LENGTH:
+        raise CatalogueError("INVALID_ARGUMENTS", "Name one allergen.", 422)
+    word = " ".join(allergen.casefold().split())
+    normalize_allergens([word])
+    user = resolve_current_user(token, session, settings)
+    profile = session.scalar(select(UserProfile).where(UserProfile.user_id == user.id).with_for_update()
+                             .execution_options(populate_existing=True))
+    if profile is None:
+        raise CatalogueError("PROFILE_REQUIRED", "Save a profile first.")
+    if word not in profile.allergens:
+        profile.allergens = [*profile.allergens, word]
+        session.flush()
+    return list(profile.allergens)
 
 
 def reset_request_limits(session: Session, token: str, settings: Settings) -> None:
