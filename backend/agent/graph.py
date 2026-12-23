@@ -27,6 +27,7 @@ from backend.agent.tools import GenieTools, call_mcp
 from backend.approval import flow, store
 from backend.approval.rules import is_exact_approval
 from backend.config import Settings
+from backend.guardrails import normalize_allergens
 from backend.services import conversations
 
 
@@ -56,6 +57,16 @@ def guard_order_claim(text: str, *, order_placed: bool, read_orders: bool) -> st
     if ORDER_CLAIM.search(text) or (not read_orders and ORDER_ID.search(text)):
         return NO_ORDER_YET
     return text
+
+
+def allergies_to_offer(new_words: list[str], saved_words: list[str]) -> list[str]:
+    """Chat allergies worth offering to save: those the saved profile does not already cover.
+
+    Compared as normalised tags, so "peanuts" is covered by a saved "peanut" and
+    "lactose" by "milk", while "nuts" (peanut and tree nut) is not covered by "peanut" alone.
+    """
+    saved = normalize_allergens(saved_words)
+    return [word for word in new_words if not normalize_allergens([word]) <= saved]
 
 
 class AgentState(TypedDict):
@@ -250,8 +261,7 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
         await flow.in_session(lambda session: store.clear_pending(session, user.token, settings, current))
 
     # Offer once, when an allergy is first said in this chat, to save it to the profile.
-    saved = set(profile.get("allergens") or []) if ok else set()
-    offer = [word for word in new_allergies if word not in saved]
+    offer = allergies_to_offer(new_allergies, profile.get("allergens") or [] if ok else [])
     if offer:
         final = (final + "\n\n" if final else "") + (
             f"Would you like me to save {', '.join(offer)} to your profile too, so future chats know? "

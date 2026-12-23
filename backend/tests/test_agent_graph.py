@@ -353,3 +353,22 @@ def test_false_claim_is_replaced_in_the_turn_and_history_but_real_placement_and_
         assert orders(session_scope, user_id) == 1
 
     asyncio.run(scenario())
+
+
+# The once-only offer to save a chat allergy compares normalised tags, not raw words.
+
+@pytest.mark.parametrize("said, saved, offered", [
+    ("peanuts", ["peanut"], False),
+    ("peanut", ["peanuts"], False),
+    ("nuts", ["peanut"], True),          # nuts = peanut + tree nut; tree nut is not saved.
+    ("nuts", ["peanut", "tree_nut"], False),
+    ("milk", ["dairy"], False),
+    ("lactose", ["dairy"], False),
+    ("lactose", ["milk"], False),        # Both mean dairy.
+    ("milk", [], True),
+    ("sesame", ["sesame"], False),
+    ("sesame", ["peanut"], True),
+])
+def test_allergy_save_offer_compares_normalised_tags(said, saved, offered):
+    from backend.agent.graph import allergies_to_offer
+    assert allergies_to_offer([said], saved) == ([said] if offered else [])
