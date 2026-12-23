@@ -1,0 +1,221 @@
+"""Genie's LangGraph agent: a model step and a tool step, looping until the model replies.
+
+The model proposes; application code authorizes. The graph only has the model-safe
+tools from GenieTools, so it can never place, cancel or clear anything. After a
+ready cart change, application code (not the model) prepares a preview and raises
+an approval request; placing the order stays with trusted approval code.
+"""
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from datetime import datetime
+import json
+from typing import Annotated, Any, TypedDict
+from uuid import UUID
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from starlette.concurrency import run_in_threadpool
+
+from backend import database
+from backend.agent.model import invoke_with_retry
+from backend.agent.prompts import SYSTEM_PROMPT, context_message
+from backend.agent.tools import GenieTools, call_mcp
+from backend.config import Settings
+from backend.services import conversations
+
+
+MAX_TOOL_ROUNDS = 8
+HISTORY_MESSAGES = 20
+SUMMARY_CHARS = 200
+CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item",
+                       "tighten_limit", "add_chat_allergy"}
+
+
+class AgentState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
+    rounds: int
+
+
+@dataclass(frozen=True)
+class ChatUser:
+    """The authenticated user: the bearer token is the only identity Genie forwards."""
+    user_id: UUID
+    token: str
+
+
+def text_of(message: BaseMessage) -> str:
+    content = message.content
+    if isinstance(content, str):
+        return content
+    return "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+
+
+def summarize_result(message: ToolMessage) -> str:
+    """A short, description-free summary of a tool result for events and storage."""
+    try:
+        body = json.loads(text_of(message))
+    except ValueError:
+        return text_of(message)[:SUMMARY_CHARS]
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        return f"error {body['error'].get('code')}"
+    data = body.get("data", body) if isinstance(body, dict) else body
+    if isinstance(data, dict):
+        if "items" in data and "total" in data:
+            return f"{len(data['items'])} item(s), total {data['total']}"
+        if "items" in data:
+            return f"{len(data['items'])} result(s)"
+        if "status" in data:
+            return f"status {data['status']}"
+        return ", ".join(sorted(data))[:SUMMARY_CHARS]
+    return str(data)[:SUMMARY_CHARS]
+
+
+def limit_reply(messages: list[BaseMessage], max_rounds: int) -> AIMessage:
+    done = Counter(m.name for m in messages if isinstance(m, ToolMessage) and m.status != "error")
+    steps = ", ".join(f"{name} x{count}" for name, count in done.items()) or "no successful steps"
+    return AIMessage(content=f"I stopped after {max_rounds} tool steps for this message. So far I ran: {steps}. "
+                             "Tell me how you'd like to continue.")
+
+
+def build_graph(model: BaseChatModel, genie: GenieTools, system_prompt: str, *,
+                max_rounds: int = MAX_TOOL_ROUNDS):
+    bound = model.bind_tools(genie.model_tools)
+
+    async def call_model(state: AgentState):
+        prompt = [SystemMessage(content=system_prompt), *state["messages"]]
+        return {"messages": [await invoke_with_retry(lambda: bound.ainvoke(prompt))]}
+
+    async def run_tools(state: AgentState):
+        calls = state["messages"][-1].tool_calls
+        return {"messages": [await genie.call(call) for call in calls], "rounds": state["rounds"] + 1}
+
+    async def stop(state: AgentState):
+        turn = []
+        for message in reversed(state["messages"]):
+            if isinstance(message, HumanMessage):
+                break
+            turn.append(message)
+        return {"messages": [limit_reply(turn, max_rounds)]}
+
+    def after_model(state: AgentState):
+        return "tools" if getattr(state["messages"][-1], "tool_calls", None) else END
+
+    def after_tools(state: AgentState):
+        return "limit" if state["rounds"] >= max_rounds else "model"
+
+    graph = StateGraph(AgentState)
+    graph.add_node("model", call_model)
+    graph.add_node("tools", run_tools)
+    graph.add_node("limit", stop)
+    graph.add_edge(START, "model")
+    graph.add_conditional_edges("model", after_model, {"tools": "tools", END: END})
+    graph.add_conditional_edges("tools", after_tools, {"limit": "limit", "model": "model"})
+    graph.add_edge("limit", END)
+    return graph.compile()
+
+
+def _history(rows) -> list[BaseMessage]:
+    messages = []
+    for row in rows:
+        if row.role == "user":
+            messages.append(HumanMessage(content=row.content))
+        elif row.role == "assistant":
+            messages.append(AIMessage(content=row.content))
+    return messages
+
+
+async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *, settings: Settings,
+                   model: BaseChatModel, connect: Callable[[str, UUID], Any],
+                   max_rounds: int = MAX_TOOL_ROUNDS) -> AsyncIterator[dict]:
+    """Run one user message and yield events.
+
+    Events: {"type": "conversation"}, {"type": "tool_call", name, args},
+    {"type": "tool_result", name, status, summary}, {"type": "text", content},
+    {"type": "approval_request", ...} and finally {"type": "final", content}.
+    `connect(token, conversation_id)` returns the user's GenieTools.
+    A missing conversation_id starts a new chat: a new conversation with no chat
+    allergies, and the cart's request limits reset.
+    """
+    def open_turn():
+        with database.get_session_factory()() as session:
+            if conversation_id is None:
+                current = conversations.start_conversation(session, user.token, settings)
+                conversations.reset_request_limits(session, user.token, settings)
+            else:
+                current = conversations.owned_conversation(session, user.token, settings, conversation_id).id
+            history = _history(conversations.recent_messages(session, user.token, settings, current,
+                                                             HISTORY_MESSAGES))
+            allergies = list(conversations.owned_conversation(session, user.token, settings, current).chat_allergies)
+            conversations.save_message(session, user.token, settings, current, "user", message)
+            session.commit()
+            return current, history, allergies
+
+    current, history, allergies = await run_in_threadpool(open_turn)
+    yield {"type": "conversation", "conversation_id": str(current)}
+
+    genie: GenieTools = await connect(user.token, current)
+    ok, profile, _ = await call_mcp(genie._mcp["get_user_profile"], {})
+    system_prompt = SYSTEM_PROMPT + "\n\n" + context_message(profile if ok else {}, allergies)
+    graph = build_graph(model, genie, system_prompt, max_rounds=max_rounds)
+
+    stored: list[tuple[str, str, str | None]] = []
+    final = ""
+    cart_changed = False
+    preview = None
+    async for update in graph.astream({"messages": [*history, HumanMessage(content=message)], "rounds": 0},
+                                      stream_mode="updates"):
+        for node, change in update.items():
+            for item in (change or {}).get("messages", []):
+                if isinstance(item, AIMessage) and item.tool_calls:
+                    for call in item.tool_calls:
+                        yield {"type": "tool_call", "name": call["name"], "args": call["args"]}
+                        stored.append(("tool", json.dumps({"call": call["name"], "args": call["args"]},
+                                                          default=str), call.get("id")))
+                elif isinstance(item, ToolMessage):
+                    summary = summarize_result(item)
+                    yield {"type": "tool_result", "name": item.name, "status": item.status, "summary": summary}
+                    stored.append(("tool", json.dumps({"result": item.name, "status": item.status,
+                                                       "summary": summary}), item.tool_call_id))
+                    if item.status != "error" and item.name in CART_CHANGING_TOOLS:
+                        cart_changed, preview = True, None
+                    if item.status != "error" and item.name == "preview_order":
+                        preview = json.loads(text_of(item)).get("data")
+                elif isinstance(item, AIMessage):
+                    final = text_of(item)
+                    yield {"type": "text", "content": final}
+
+    # Application code, not the model: a ready cart gets a preview and an approval request.
+    approval = None
+    if cart_changed or preview:
+        if preview is None:
+            ok, cart, _ = await call_mcp(genie._mcp["view_cart"], {})
+            items = (cart.get("data") or {}).get("items", []) if ok else []
+            if items and all(item["safety"]["status"] != "blocked" for item in items):
+                ok, result, _ = await call_mcp(genie._mcp["preview_order"], {"request": {}})
+                preview = result.get("data") if ok else None
+        if preview:
+            approval = {"type": "approval_request", "action": "place_order",
+                        "confirmation_id": preview["confirmation_id"], "total": preview["total"],
+                        "delivery_minutes": preview["delivery_minutes"], "expires_at": preview["expires_at"],
+                        "warning_codes": preview["warning_codes"],
+                        "items": [{"name": i["name"], "quantity": i["quantity"], "line_total": i["line_total"]}
+                                  for i in preview["items"]]}
+
+    def close_turn():
+        with database.get_session_factory()() as session:
+            for role, content, call_id in stored:
+                conversations.save_message(session, user.token, settings, current, role, content, call_id)
+            conversations.save_message(session, user.token, settings, current, "assistant", final or "")
+            if approval:
+                conversations.request_approval(session, user.token, settings, current, "place_order", {
+                    "confirmation_id": approval["confirmation_id"], "warning_codes": approval["warning_codes"],
+                }, datetime.fromisoformat(approval["expires_at"]))
+            session.commit()
+
+    await run_in_threadpool(close_turn)
+    if approval:
+        yield approval
+    yield {"type": "final", "content": final, "conversation_id": str(current)}

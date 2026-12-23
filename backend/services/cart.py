@@ -303,6 +303,28 @@ class CartService:
             return self._describe(cart, {key: row.quantity for key, row in self._items(cart).items()},
                                   context, strict=False)
 
+    def reset_request_limits(self) -> CartRead:
+        """Application-only, when the user starts a new chat: drop request limits, keep items.
+
+        A non-empty cart falls back to the soft profile budget, as on a first add.
+        """
+        with self.session.begin_nested():
+            user, cart = self._cart(lock=True)
+            context = self._context(user)
+            if cart is None:
+                return CartRead()
+            rows = self._items(cart)
+            profile_budget = context[0].default_budget if rows else None
+            target = {"budget_limit": profile_budget,
+                      "budget_source": "profile" if profile_budget is not None else None,
+                      "budget_strict": False, "eta_limit_minutes": None, "eta_source": None}
+            if any(getattr(cart, field) != value for field, value in target.items()):
+                for field, value in target.items():
+                    setattr(cart, field, value)
+                cart.version += 1
+                self.session.flush()
+            return self._describe(cart, {key: row.quantity for key, row in rows.items()}, context, strict=False)
+
     def clear_cart(self) -> CartRead:
         """Application-only clear, after a trusted Confirm click (Day 4).
 
