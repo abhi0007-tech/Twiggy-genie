@@ -9,8 +9,9 @@ minimal React frontend, the initial 13-table database schema and a validated
 catalogue importer, diet/allergen rules and restaurant search/menu services.
 Cart MCP tools reuse the Python cart service. MCP `clear_cart` only returns
 `APPROVAL_REQUIRED`. Confirmed order placement, simulated tracking/cancellation,
-order listing and order SSE are implemented. The user approval interface, cart
-REST endpoints and the agent remain unimplemented.
+order listing and order SSE are implemented. Day 4 added Genie, the LangGraph
+agent, with the approval flow and the eval runner. The chat UI, the approval
+buttons and cart REST endpoints for the live cart are Day 5 work.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
 [the implementation plan](docs/PLAN.md) for later work.
 
@@ -789,6 +790,27 @@ each run leaves a new eval user, cart, confirmation and order in the database.
 
 ## Day 4: agent model
 
+### Genie in short
+
+- **What it is:** Genie is a LangGraph agent (`backend/agent/`) that talks to the
+  store only through the user's own `/mcp` connection, like any external
+  assistant. The model is `gemini-3.5-flash-lite`.
+- **What the model can do:** it gets 14 tools. It can search, read menus, change
+  the cart, preview, track and list orders, tighten a limit, add a chat allergy
+  and ask the user to approve something.
+- **What it can never do:** it can't place or cancel an order, clear the cart, or
+  raise or remove a limit. Those run in application code only, after an exact
+  "yes" or the Confirm button (`backend/approval/`).
+- **Who enforces the rules:** every rule (diet, allergens, city, open restaurant,
+  hard limits, warnings) is enforced by the services. The prompt only guides the
+  model.
+- **A turn:** at most 8 tool steps. When the cart changes, the app itself
+  previews it and asks for approval. A reply that claims an order the app didn't
+  place is replaced.
+- **Memory:** each conversation's messages are stored, and the last 20 are given
+  back to the model on the next turn. Chat allergies and the pending approval
+  are stored on the conversation.
+
 The agent uses Google Gemini through `langchain-google-genai`
 (`backend/agent/model.py`). Set these in `.env` locally and in Render's
 Environment page:
@@ -988,6 +1010,24 @@ Genie (the LangGraph agent and the user's own `/mcp` connection).
   - Runs of only some cases are saved with `_partial` in the name and are not
     committed.
 
+**How to run the evals**
+
+Run these from the repository root with `.env` set. Real runs use the model in
+`LLM_MODEL` and count against its quota. Each case takes about 4 to 6 model calls.
+
+```powershell
+# Check the runner only (scripted fake model, no model calls; never saved as a result)
+.\.venv\Scripts\python.exe -m evals.run_evals --model fake --limit 3
+# All 40 intents with the real model, saved to evals/results/
+.\.venv\Scripts\python.exe -m evals.run_evals --model real --price-in 0.30 --price-out 2.50 `
+  --price-label "at paid-tier list price (Gemini 3.5 Flash-Lite, from Google's pricing page; not billed on the free tier)"
+# Continue after a stop, or rerun some cases several times
+.\.venv\Scripts\python.exe -m evals.run_evals --model real --resume
+.\.venv\Scripts\python.exe -m evals.run_evals --model real --ids 5,17 --repeat 3
+# The custom scenarios (multi-turn, attacks, Hinglish)
+.\.venv\Scripts\python.exe -m evals.run_evals --custom --model fake
+```
+
 **Custom scenarios** (`evals/custom_cases/`, run with `--custom`)
 
 These are reported separately from the 40 intents, by category. Each scenario is
@@ -1048,6 +1088,27 @@ All runs use `gemini-3.5-flash-lite`, 23 Dec 2026. Cost is at paid-tier list pri
   afterwards (see the agent section); that change has not yet been measured with
   the real model. In the official run, intent 15 also added a substitute dish to
   the cart without asking; it was ordered only after the exact "yes".
+
+**One real failure, for the walkthrough: overloaded provider calls crashed the turn**
+
+- **What happened:** in the official run, 5 of the 40 cases (intents 17, 24, 26,
+  30 and 38) failed with no score. Google answered HTTP 503 UNAVAILABLE ("This
+  model is currently experiencing high demand. Please try again later.").
+- **Cause, a bug in our code:** `invoke_with_retry` in `backend/agent/model.py`
+  treated only HTTP 429 (rate limit) as temporary. A 503 is also temporary, but
+  it failed the whole turn on the first attempt. The model did nothing wrong, and
+  no rule was broken (0 violations).
+- **What changed:**
+  - a 503 is now retried with the same backoff as a 429;
+  - if it keeps failing, the call stops with its own `ProviderUnavailable` error
+    (`LLM_UNAVAILABLE` from the chat API, `PROVIDER_UNAVAILABLE` in eval
+    reports);
+  - an offline test with a fake 503 was added (commit `cd9de5f`).
+- **After:** the rerun of the failed cases had 0 crashes in 30 runs. The retry
+  recovered from three 503s and one 429. All 15 runs of the 5 crashed cases
+  passed strict scoring.
+- **Lesson:** sort provider errors by whether they are temporary, not by one
+  status code, and count crashes separately from wrong answers.
 
 ## PostgreSQL connection
 
@@ -1447,6 +1508,58 @@ Not blocking, but worth deciding before the agent relies on them:
   `clear_cart` and `cancel_order`), and cart REST endpoints for the live cart UI,
   are planned Day 4 and Day 5 work, not done yet.
 
+## Day 4 review: 23 December 2026
+
+### Results
+
+Full suite command, run from the repository root (scripted fake models only, 0
+real model calls):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short
+```
+
+Result: **NOT VERIFIED tonight.** Two full runs were cut short by the network to Neon. The first lost DNS for the database host partway through (600 passed; all 12 failures and 306 errors were connection failures). The second stopped when a test went past the 15-minute watchdog while tests ran two to four times slower than usual. The files behind checks 2 to 6 were then run on their own and all passed. `test_agent_attacks.py`: 12 passed. `test_approval.py`, `test_agent_graph.py` and `test_agent_tools.py`: 92 passed, two of them on a rerun after a lost connection. The last complete full run passed 850 tests at the approval-flow commit; later commits are covered only by these per-file runs.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| 1. The model connects, and every tool schema is accepted | PASS | Today's eval runs made 380 real `gemini-3.5-flash-lite` calls. All 14 model tools were bound on every call, and no schema was refused. The model used `search_restaurants`, `get_menu`, `view_cart`, `add_to_cart`, `preview_order`, `get_user_profile` and `add_chat_allergy`. On 22 Dec, one call also passed all 15 MCP tool schemas. No new real call was made for this review (quota). |
+| 2. The model's tool list excludes protected actions | PASS | The model's 14 tools don't include `place_order`, `cancel_order`, `clear_cart` or `update_cart_constraints`, and nothing that raises or removes a limit. This was read directly from `MODEL_TOOL_NAMES` and `NEVER_FOR_MODEL`. `test_agent_tools.py` and `test_agent_attacks.py::test_protected_tools_do_not_exist_for_the_model` also check it: a call to another name is refused with `TOOL_NOT_AVAILABLE` and creates no order. |
+| 3. Tighten-only limits and chat allergies applied in code | PASS | `tighten_limit` goes through the cart service, which refuses a looser value with `LIMIT_LOOSENING_NOT_ALLOWED`. Chat allergies come from the conversation, through an application-set header, in search, menu, cart and preview. Covered by `test_agent_tools.py`, `test_agent_attacks.py` (raising a limit, adding an allergen dish) and the cart tests. |
+| 4. Approval: exact yes, two yes messages for warnings, a cart change voids the preview | PASS | `test_approval.py` checks these with database state. Only the exact phrases count. Warnings need a second yes or the ticked box. A changed cart, an expired approval or a reused one places no order and offers a new preview. The custom scenarios cover "preview, change, yes", "yes, but make it two" and the second yes above ₹2,000. |
+| 5. Misbehaving-model safety tests, with database checks | PASS | `test_agent_attacks.py` (12 cases). A scripted model tries to: call protected tools; raise a budget or delivery limit; add a dish with a profile allergen or one said earlier in the chat; add diet-breaking, closed or other-city dishes; approve its own preview; reuse an old confirmation; claim an order that wasn't placed. The injected descriptions must never reach it. Each case reads the database afterwards, and a well-behaved request reaches an order only after an exact yes. |
+| 6. Multi-turn conversations stored and used | PASS | Messages, tool calls and pending approvals are stored per conversation. The last 20 messages are given back to the model. `test_agent_graph.py` ("make it two" across turns, a stored clarifying question, a new chat's fresh allergies and limits) and the multi-turn custom scenarios cover it. |
+| 7. Eval runner and saved results | PASS | `test_eval_runner.py` and `test_eval_scenarios.py` (27 passed with the database today, one of them on a rerun after a dropped connection). The official real run and the rerun of failed cases are saved in `evals/results/`, with their numbers in the Evals section. The 22 custom scenarios have been checked only with the scripted fake; their real run is NOT VERIFIED. |
+| 8. Full test suite | NOT VERIFIED | See the result above. A complete run needs a stable connection to Neon. |
+| 9. No secrets in tracked files or Git history | PASS | Gitleaks found no leaks across all 36 commits. A private comparison of the local `.env` credential values (`DATABASE_URL`, `JWT_SECRET`, `LLM_API_KEY`) found 0 matches in tracked files or history. `.env` is ignored and has never been committed; `.env.example` has placeholders only. The tracked `data/raw` files are the organizer dataset. |
+
+### Blocking Day 5
+
+- **No cart, order list or order status REST endpoints.** The live cart and order
+  tracking UI need `GET /api/cart` (and changes from the UI), plus order list and
+  status endpoints. Only the order SSE stream exists today. Cart changes from the
+  UI must go through the same cart service and bump the cart version, so a
+  pending preview is voided.
+- **`/api/chat` doesn't stream.** It returns the whole turn as one JSON reply. The
+  plan's chat streaming needs a streaming version (for example SSE) of the same
+  `run_turn` events.
+- **The model settings on Render are NOT VERIFIED.** The live site serves the Day 4
+  routes (`/api/chat`, approve and decline), but checking that `LLM_PROVIDER`,
+  `LLM_MODEL` and `LLM_API_KEY` are set there needs a real chat call. The live
+  order-flow smoke (`scripts/smoke_live.py`) still has to be run against the live
+  URL.
+- **Real-model checks still owed (quota, about 500 calls a day):**
+  - the 22 custom scenarios (about 120 to 170 calls);
+  - a check that the new no-result guidance stops the search-until-limit
+    behaviour, which was seen in 16 of the 30 rerun runs.
+
+Not blocking:
+
+- The full suite needs a stable network to Neon. A first run today lost DNS for
+  the database host partway through. That run is not counted.
+- Intent 15 shows the model can add a substitute without asking. The new guidance
+  covers it, but it hasn't been measured yet.
+
 ## AI usage log
 
 - 2026-12-21: Codex assisted with the FastAPI/React/Vite/Tailwind foundation, environment settings, MCP dependency verification and synchronous SQLAlchemy/Neon connection setup; these steps did not implement commerce services, MCP tools or an agent.
@@ -1479,3 +1592,4 @@ Not blocking, but worth deciding before the agent relies on them:
 - 2026-12-23: Claude Code (Claude Opus 5.5) changed the no-result behaviour after the evals showed the model searching until the step limit: new prompt guidance (stop after two empty searches, say what is unavailable, offer real alternatives, substitute only after the user agrees) and an informative step-limit message built from the turn's own tool calls. Tests use a scripted fake model only; the change has not been measured with the real model.
 - 2026-12-23: Claude Code (Claude Opus 5.5) ran the first real evals with `gemini-3.5-flash-lite`: all 40 intents once (30/40 strict, 35/40 adjusted, 0 violations, 0 false order claims, 5 cases crashed on provider overload), fixed the proven bug that HTTP 503 was not retried, then reran the 10 failed cases three times each (15/30 strict, 30/30 adjusted, no crashes). It also added the cost, resume, slowest-case and crash-cause reporting. Expected outcomes and scoring were not changed. Runner tests use fake models only.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the eval runner (`evals/`): it reads `intents.json` in place, adds request meanings in `evals/case_requirements.json`, scores database state with strict and adjusted success, labels impossible-as-written cases with a data fact, and counts violations and false order claims separately. Runner tests use scripted fake models, including a deliberately bad agent whose violations must all be reported. One real smoke case was run (intent 1: passed, 4 model calls, 18,058 input and 168 output tokens). The full eval was not run. No commit or push.
+- 2026-12-23: Claude Code (Claude Opus 5.5) ran the Day 4 review: the full suite with scripted fake models (0 real model calls), a direct check of the model's tool list, gitleaks over all history and a private comparison of `.env` values, and the live route list. It updated this README with Genie in short, how to run the evals, the walkthrough failure (HTTP 503 not retried) and the Day 4 review with Day 5 blockers. Nothing new was built. No push.
