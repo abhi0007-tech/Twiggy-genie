@@ -803,7 +803,9 @@ A missing setting fails at start-up with an error that names the setting, never
 its value. Each model call records its input and output tokens. On an HTTP 429
 the call waits briefly (as long as the API suggests, at most 30 s) and retries.
 After three rate-limited tries it stops with a clear "rate limit or quota
-reached" error. The free tier allows about 500 requests a day, so the automated
+reached" error. An HTTP 503 UNAVAILABLE (the provider is temporarily overloaded)
+is retried the same way; if it persists, the call stops with a separate "provider
+temporarily overloaded" error (`LLM_UNAVAILABLE` from the chat API). The free tier allows about 500 requests a day, so the automated
 tests use a scripted fake model and make no real calls.
 
 **Results can vary between runs.** `gemini-3.5-flash-lite` uses fixed sampling:
@@ -879,7 +881,7 @@ through the LangChain adapter, like any external assistant.
     `text`, `approval_request`, `final`.
   - Genie calls this app's own `/mcp` in process, with the same token.
   - A missing model setting or a rate limit returns 503 with
-    `LLM_NOT_CONFIGURED` or `LLM_RATE_LIMITED`.
+    `LLM_NOT_CONFIGURED`, `LLM_RATE_LIMITED` or `LLM_UNAVAILABLE`.
   - Text arrives as one chunk per model reply; token streaming isn't done yet.
 
 ### Approvals

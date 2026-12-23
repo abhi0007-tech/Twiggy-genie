@@ -39,6 +39,15 @@ class RateLimitExceeded(RuntimeError):
         self.retry_after = retry_after
 
 
+class ProviderUnavailable(RuntimeError):
+    """The provider kept answering 503 UNAVAILABLE (temporary overload) after every retry."""
+
+    def __init__(self, attempts: int):
+        super().__init__(f"The model provider is temporarily overloaded: {attempts} attempts failed with HTTP 503 "
+                         "UNAVAILABLE. Try again in a minute.")
+        self.attempts = attempts
+
+
 @dataclass(frozen=True)
 class TokenUsage:
     model: str | None
@@ -129,6 +138,16 @@ def is_rate_limit(error: BaseException) -> bool:
     return False
 
 
+def is_unavailable(error: BaseException) -> bool:
+    """A temporary provider overload (HTTP 503 UNAVAILABLE): safe to retry after a wait."""
+    current: BaseException | None = error
+    while current is not None:
+        if _status(current) == 503 or "UNAVAILABLE" in str(current)[:200]:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def retry_after_seconds(error: BaseException) -> float | None:
     """Read Gemini's suggested delay ("retryDelay": "23s" or "retry in 23.1s"), if present."""
     match = re.search(r"retry(?:Delay)?['\"]?\s*[:=]?\s*['\"]?(?:in\s+)?(\d+(?:\.\d+)?)\s*s", str(error), re.I)
@@ -137,22 +156,25 @@ def retry_after_seconds(error: BaseException) -> float | None:
 
 async def invoke_with_retry(call: Callable[[], Awaitable[Any]], *, attempts: int = 3, base_delay: float = 2.0,
                             max_delay: float = 30.0, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> Any:
-    """Run one model call, waiting briefly and retrying only on rate-limit errors.
+    """Run one model call, waiting briefly and retrying only on temporary errors.
 
-    After `attempts` rate-limited tries, raise RateLimitExceeded with a clear message.
-    Other errors are raised immediately.
+    Temporary means a rate limit (429) or a provider overload (503 UNAVAILABLE).
+    After `attempts` failed tries, raise RateLimitExceeded or ProviderUnavailable with
+    a clear message. Other errors are raised immediately.
     """
     retry_after = None
     for attempt in range(1, attempts + 1):
         try:
             return await call()
         except Exception as error:
-            if not is_rate_limit(error):
+            limited = is_rate_limit(error)
+            if not limited and not is_unavailable(error):
                 raise
             retry_after = retry_after_seconds(error)
             if attempt == attempts:
-                raise RateLimitExceeded(attempts, retry_after) from None
+                raise (RateLimitExceeded(attempts, retry_after) if limited else ProviderUnavailable(attempts)) from None
             delay = min(max_delay, retry_after if retry_after is not None else base_delay * 2 ** (attempt - 1))
-            logger.warning("LLM rate limited (attempt %d of %d); retrying in %.1f s.", attempt, attempts, delay)
+            logger.warning("LLM %s (attempt %d of %d); retrying in %.1f s.",
+                           "rate limited" if limited else "unavailable", attempt, attempts, delay)
             await sleep(delay)
     raise AssertionError("unreachable")

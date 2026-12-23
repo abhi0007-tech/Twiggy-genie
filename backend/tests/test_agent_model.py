@@ -176,3 +176,30 @@ def test_every_published_mcp_tool_schema_converts_to_a_gemini_declaration_with_i
         "name": place.name, "description": place.description, "parameters": place.inputSchema}}])[0]
     request = declaration.function_declarations[0].parameters.properties["request"]
     assert set(request.required) == {"confirmation_id", "acknowledged_warnings"}
+
+
+def test_provider_overload_503_is_retried_then_reported_clearly():
+    """Proven by the first full eval: five turns failed at once on 503 UNAVAILABLE."""
+    class Overloaded(Exception):
+        code = 503
+
+    calls, waits = [], []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise Overloaded("503 UNAVAILABLE. This model is currently experiencing high demand.")
+        return "ok"
+
+    assert asyncio.run(agent_model.invoke_with_retry(flaky, sleep=sleep)) == "ok"
+    assert len(calls) == 3 and waits == [2.0, 4.0]
+
+    async def always():
+        raise Overloaded("503 UNAVAILABLE")
+
+    with pytest.raises(agent_model.ProviderUnavailable) as error:
+        asyncio.run(agent_model.invoke_with_retry(always, attempts=2, sleep=sleep))
+    assert "temporarily overloaded" in str(error.value) and "503" in str(error.value)

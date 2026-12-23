@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend import database
 from backend.agent.graph import ChatUser, run_turn
-from backend.agent.model import LLMConfigurationError, RateLimitExceeded, TokenUsageRecorder, build_chat_model
+from backend.agent.model import LLMConfigurationError, ProviderUnavailable, RateLimitExceeded, TokenUsageRecorder, build_chat_model
 from backend.agent.tools import GenieTools
 from backend.approval import flow
 from backend.api.profile import no_query_parameters
@@ -91,6 +91,8 @@ async def chat(data: ChatRequest, request: Request, token: str = Depends(require
             events.append(event)
     except RateLimitExceeded as error:
         raise HTTPException(status_code=503, detail={"code": "LLM_RATE_LIMITED", "message": str(error)}) from None
+    except ProviderUnavailable as error:
+        raise HTTPException(status_code=503, detail={"code": "LLM_UNAVAILABLE", "message": str(error)}) from None
     final = events[-1]
     return ChatResponse(conversation_id=final["conversation_id"], reply=final["content"], events=events,
                         usage={"input_tokens": recorder.input_tokens, "output_tokens": recorder.output_tokens,
