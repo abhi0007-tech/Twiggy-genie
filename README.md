@@ -970,6 +970,15 @@ Genie (the LangGraph agent and the user's own `/mcp` connection).
   - `--repeat N` runs each case N times and reports passes out of N, because the
     model's results can vary between runs.
   - `--limit N` and `--ids 1,5` pick cases. `--llm-model` overrides `LLM_MODEL`.
+  - `--price-in` and `--price-out` (US dollars per million input and output
+    tokens) add a cost line; `--price-label` says where the price comes from.
+  - A real run saves its progress to `evals/results/in_progress.json` after each
+    case (git-ignored). `--resume` continues from it after a stop.
+  - A case that crashes counts as a failed run with its cause: `RATE_LIMIT`,
+    `PROVIDER_UNAVAILABLE` or the error's name. The report also shows the slowest
+    case.
+  - Runs of only some cases are saved with `_partial` in the name and are not
+    committed.
 
 **Results**
 

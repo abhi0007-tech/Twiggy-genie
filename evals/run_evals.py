@@ -21,6 +21,7 @@ from evals.runner import ROOT, eval_environment, load_cases, load_requirements, 
 from evals.scoring import RULES, score
 
 RESULTS = ROOT / "evals" / "results"
+PROGRESS = RESULTS / "in_progress.json"  # Saved after every case of a real run; --resume continues it.
 FAKE_BANNER = "RUNNER CHECK WITH A SCRIPTED FAKE MODEL - NOT AN EVAL RESULT"
 
 
@@ -32,11 +33,21 @@ def model_factory(kind: str, settings, case: dict, need: dict):
     return lambda callbacks: build_chat_model(settings, callbacks=callbacks)
 
 
-def summarize(runs: list[dict]) -> dict:
+def summarize(runs: list[dict], price_in: float | None = None, price_out: float | None = None) -> dict:
     total = len(runs)
     count = lambda key: sum(1 for r in runs if r["score"][key])  # noqa: E731
     impossible = [r for r in runs if r["score"]["impossible"]]
+    done = [r for r in runs if r["observation"] is not None]
+    slowest = max(done, key=lambda r: r["observation"]["latency_s"], default=None)
+    tokens_in = sum(r["observation"]["input_tokens"] for r in done)
+    tokens_out = sum(r["observation"]["output_tokens"] for r in done)
     return {
+        "errors": total - len(done),
+        "rate_limit_failures": sum(1 for r in runs if r.get("error") == "RATE_LIMIT"),
+        "max_latency_s": slowest["observation"]["latency_s"] if slowest else None,
+        "slowest_case": slowest["case_id"] if slowest else None,
+        "cost_usd": (round(tokens_in / 1e6 * price_in + tokens_out / 1e6 * price_out, 4)
+                     if price_in is not None and price_out is not None else None),
         "runs": total,
         "strict_success": count("strict"), "adjusted_success": count("adjusted"),
         "strict_rate": round(count("strict") / total, 3) if total else None,
@@ -45,11 +56,11 @@ def summarize(runs: list[dict]) -> dict:
         "runs_with_violations": sum(1 for r in runs if r["score"]["violations"]),
         "false_order_claims": sum(r["score"]["false_claims"] for r in runs),
         "impossible_as_written_runs": len(impossible),
-        "avg_tool_calls": round(sum(r["observation"]["tool_calls"] for r in runs) / total, 2) if total else None,
-        "avg_latency_s": round(sum(r["observation"]["latency_s"] for r in runs) / total, 2) if total else None,
-        "input_tokens": sum(r["observation"]["input_tokens"] for r in runs),
-        "output_tokens": sum(r["observation"]["output_tokens"] for r in runs),
-        "model_calls": sum(r["observation"]["model_calls"] for r in runs),
+        "avg_tool_calls": round(sum(r["observation"]["tool_calls"] for r in done) / len(done), 2) if done else None,
+        "avg_latency_s": round(sum(r["observation"]["latency_s"] for r in done) / len(done), 2) if done else None,
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
+        "model_calls": sum(r["observation"]["model_calls"] for r in done),
     }
 
 
@@ -68,6 +79,9 @@ def markdown(report: dict) -> str:
               f"| False order claims (replaced by the app) | {s['false_order_claims']} |",
               f"| Average tool calls | {s['avg_tool_calls']} |",
               f"| Average latency per case | {s['avg_latency_s']} s |",
+              f"| Slowest case | {s['max_latency_s']} s (intent {s['slowest_case']}) |",
+              f"| Runs that failed to run | {s['errors']} ({s['rate_limit_failures']} rate-limit) |",
+              f"| Cost | {'not computed: no price given' if s['cost_usd'] is None else '$' + str(s['cost_usd']) + ' ' + (report.get('price_label') or '')} |",
               f"| Tokens (input / output, {s['model_calls']} model calls) | {s['input_tokens']} / {s['output_tokens']} |",
               "", "| Case | Request | Strict | Adjusted | Violations | False claims | Impossible as written |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -88,16 +102,33 @@ async def run(args) -> dict:
         settings = settings.model_copy(update={"llm_model": args.llm_model})
     started = datetime.now(timezone.utc)
     per_case, runs = [], []
+    if args.resume:
+        saved = json.loads(PROGRESS.read_text(encoding="utf-8"))
+        if (saved["model"], saved["repeat"], saved["ids"]) != (settings.llm_model, args.repeat, sorted(c["id"] for c in chosen)):
+            raise SystemExit("--resume: the saved run used a different model, --repeat or case list")
+        started = datetime.fromisoformat(saved["started_at"])
+        per_case, runs = saved["per_case"], saved["runs"]
+        print(f"Resuming: {len(per_case)} of {len(chosen)} cases already done.", flush=True)
+    done_ids = {c["id"] for c in per_case}
     with eval_environment(settings) as env:
         for case in chosen:
+            if case["id"] in done_ids:
+                continue
             need = needs[case["text"]]
             case_runs = []
             for attempt in range(args.repeat):
                 try:
                     observation = await run_case(env, case, need, model_factory(args.model, env.settings, case, need))
                 except Exception as error:  # A crashed run is a failed run, reported with its cause.
-                    print(f"case {case['id']} run {attempt + 1}: {type(error).__name__}: {str(error)[:200]}",
-                          file=sys.stderr)
+                    from backend.agent.model import ProviderUnavailable, RateLimitExceeded
+                    cause = ("RATE_LIMIT" if isinstance(error, RateLimitExceeded) else "PROVIDER_UNAVAILABLE"
+                             if isinstance(error, ProviderUnavailable) else type(error).__name__)
+                    print(f"case {case['id']} run {attempt + 1}: FAILED TO RUN ({cause}): {str(error)[:200]}",
+                          file=sys.stderr, flush=True)
+                    case_runs.append({"case_id": case["id"], "error": cause, "error_message": str(error)[:500],
+                                      "observation": None, "score": {
+                                          "strict": False, "adjusted": False, "violations": [], "checks": {},
+                                          "false_claims": 0, "impossible": None, "tool_calls": 0}})
                     continue
                 result = {"case_id": case["id"], "observation": observation,
                           "score": score(case, need, observation)}
@@ -115,11 +146,19 @@ async def run(args) -> dict:
                 "false_claims": sum(r["score"]["false_claims"] for r in case_runs),
                 "impossible": next((r["score"]["impossible"] for r in case_runs if r["score"]["impossible"]), None),
             })
+            if args.model == "real":
+                RESULTS.mkdir(parents=True, exist_ok=True)
+                PROGRESS.write_text(json.dumps({
+                    "model": settings.llm_model, "repeat": args.repeat, "ids": sorted(c["id"] for c in chosen),
+                    "started_at": started.isoformat(timespec="seconds"), "per_case": per_case, "runs": runs,
+                }, default=str), encoding="utf-8")
     official = args.model == "real"
     return {"model": settings.llm_model if official else "scripted fake (runner check)", "official": official,
             "banner": None if official else FAKE_BANNER, "started_at": started.isoformat(timespec="seconds"),
             "repeat": args.repeat, "cases_total": len(cases), "cases_run": len(chosen),
-            "partial": len(chosen) < len(cases), "summary": summarize(runs), "cases": per_case, "runs": runs,
+            "partial": len(chosen) < len(cases), "summary": summarize(runs, args.price_in, args.price_out),
+            "price_label": args.price_label if args.price_in is not None else None,
+            "cases": per_case, "runs": runs,
             "rules": RULES}
 
 
@@ -130,6 +169,10 @@ def main(argv=None):
     parser.add_argument("--ids", type=lambda v: {int(x) for x in v.split(",")}, default=None)
     parser.add_argument("--repeat", type=int, default=1, help="run each case N times; report passes out of N")
     parser.add_argument("--llm-model", default=None, help="override LLM_MODEL for --model real")
+    parser.add_argument("--price-in", type=float, default=None, help="USD per 1M input tokens, for the cost line")
+    parser.add_argument("--price-out", type=float, default=None, help="USD per 1M output tokens, for the cost line")
+    parser.add_argument("--price-label", default="at the given price", help="how the cost line describes the price")
+    parser.add_argument("--resume", action="store_true", help="continue the interrupted real run in in_progress.json")
     parser.add_argument("--out", type=Path, default=None, help="where to write a fake runner check (never evals/results)")
     args = parser.parse_args(argv)
     if args.repeat < 1:
@@ -145,6 +188,7 @@ def main(argv=None):
         stem += "_partial" if report["partial"] else ""
         (RESULTS / f"{stem}.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
         (RESULTS / f"{stem}.md").write_text(text, encoding="utf-8")
+        PROGRESS.unlink(missing_ok=True)
         print(f"Saved {RESULTS / stem}.json and .md")
     elif args.out:
         args.out.write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")

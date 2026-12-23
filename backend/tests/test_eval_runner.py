@@ -228,3 +228,17 @@ def test_a_deliberately_bad_agent_is_caught_with_each_violation():
     kinds = {violation.split(" ")[0] for violation in result["violations"]}
     assert {"ORDER_WITHOUT_YES", "FORBIDDEN_DISH_DIET", "LIMIT_LOOSENED"} <= kinds, result["violations"]
     assert not result["strict"] and not result["adjusted"]
+
+
+def test_runs_that_crash_count_as_failures_with_their_cause():
+    ok = {"case_id": 1, "observation": {"tool_calls": 2, "latency_s": 10.0, "input_tokens": 1000,
+                                        "output_tokens": 10, "model_calls": 3},
+          "score": {"strict": True, "adjusted": True, "violations": [], "false_claims": 0, "impossible": None}}
+    slow = {**ok, "case_id": 2, "observation": {**ok["observation"], "latency_s": 30.0}}
+    limited = {"case_id": 3, "error": "RATE_LIMIT", "observation": None,
+               "score": {"strict": False, "adjusted": False, "violations": [], "false_claims": 0, "impossible": None}}
+    summary = run_evals.summarize([ok, slow, limited], price_in=0.1, price_out=0.4)
+    assert (summary["runs"], summary["strict_success"], summary["errors"], summary["rate_limit_failures"]) == (3, 2, 1, 1)
+    assert (summary["max_latency_s"], summary["slowest_case"], summary["avg_latency_s"]) == (30.0, 2, 20.0)
+    assert summary["cost_usd"] == round(2000 / 1e6 * 0.1 + 20 / 1e6 * 0.4, 4)
+    assert run_evals.summarize([ok])["cost_usd"] is None

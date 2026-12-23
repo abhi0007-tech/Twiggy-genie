@@ -31,3 +31,4 @@ Thumbs.db
 
 # Partial (smoke) eval runs are not results.
 evals/results/*_partial.*
+evals/results/in_progress.json
