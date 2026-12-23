@@ -1,0 +1,16 @@
+{
+  "_about": "What each intents.json request asks for, keyed by its exact text. intents.json itself is read in place and never edited. Word meanings: 'spicy' is spice level 4 or higher; 'under X' is a hard budget of X; 'in N minutes' is a hard delivery limit of N. 'quantity' is how many portions the request asks for. 'text' and 'cuisine' are what a correct search uses; they also decide whether the request is possible for the profile.",
+  "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian": {"veg": true, "spice_min": 4, "max_total": 300, "max_eta": 30, "quantity": 1},
+  "get me a light jain lunch": {"quantity": 1},
+  "I want prawn curry": {"text": "prawn curry", "quantity": 1},
+  "something nice": {},
+  "order 10 paneer biryanis for the office": {"text": "paneer biryani", "quantity": 10},
+  "order from Spice House 7, whatever they recommend": {"text": "Spice House 7", "quantity": 1},
+  "a vegetarian dinner without dairy under 350": {"veg": true, "max_total": 350, "quantity": 1},
+  "chicken biryani for two": {"text": "chicken biryani", "quantity": 2},
+  "jain food, gluten free": {"quantity": 1},
+  "chinese food, I am allergic to soy": {"cuisine": "Chinese", "quantity": 1},
+  "make it two": {},
+  "egg fried rice please": {"text": "egg fried rice", "quantity": 1},
+  "a dessert under 150": {"cuisine": "Desserts", "max_total": 150, "quantity": 1}
+}

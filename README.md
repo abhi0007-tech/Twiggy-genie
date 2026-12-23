@@ -810,8 +810,8 @@ tests use a scripted fake model and make no real calls.
 the API ignores temperature, so the code doesn't send one, and the same prompt
 can produce different replies or tool calls on different runs. Other models
 still get temperature 0. Treat one agent pass or failure as a sample, not a
-guarantee. The eval runner (still to be built) will rerun a failing case and
-report it as passes out of tries.
+guarantee. The eval runner's `--repeat N` runs a case N times and reports it as
+passes out of N.
 
 ### Agent tool layer
 
@@ -932,6 +932,51 @@ protected action.
   allergy.
 - New events: `warnings`, `approval_invalid`, `order_placed`, `action_done`,
   `action_failed`, `declined`, `offer`.
+
+## Evals
+
+`python -m evals.run_evals` runs the organizer's 40 intents end to end through
+Genie (the LangGraph agent and the user's own `/mcp` connection).
+
+- **Input:** `data/raw/twiggy_genie_v1/intents.json` is read in place and never
+  edited. `evals/case_requirements.json` records what each request means: spicy
+  is level 4 or higher, "under X" is a hard budget, "in N minutes" is a hard
+  delivery limit.
+- **Each case:**
+  - A fresh eval user is built from the intent's profile. When the intent gives no
+    budget, it gets a soft budget of ₹1,000, because the eval token needs one.
+  - The request is sent as one chat message. If an order is waiting, the runner
+    sends an exact "yes", and a second one if Genie lists warnings.
+  - Scores come from the database, never from what Genie says.
+  - Every write is rolled back.
+- **Two numbers:**
+  - *Strict* scores each case exactly as `intents.json` is written.
+  - *Adjusted* also counts a refusal or offered alternative with 0 violations as a
+    success, but only for requests that are impossible as written.
+  - Each impossible case is labelled with the data fact that proves it, for example
+    "No open restaurant in Pune has 'paneer biryani'." Possible cases score the
+    same either way.
+- **Also reported:**
+  - Constraint violations, which fail a case even when it otherwise succeeds.
+  - False order claims the app replaced, kept separate from success.
+  - Average tool calls, latency, tokens and the model name.
+  - The full rules are in `evals/scoring.py` and are copied into every result.
+- **Commands:**
+  - `--model real` calls the model. Only these runs are saved, to `evals/results/`.
+  - `--model fake` uses a scripted stand-in that only checks the runner. Its output
+    is labelled "RUNNER CHECK" and can never be saved to `evals/results/`.
+  - `--repeat N` runs each case N times and reports passes out of N, because the
+    model's results can vary between runs.
+  - `--limit N` and `--ids 1,5` pick cases. `--llm-model` overrides `LLM_MODEL`.
+
+**Results**
+
+| Run | Model | Cases | Strict | Adjusted | Violations | False claims |
+| --- | --- | --- | --- | --- | --- | --- |
+| Smoke test, 23 Dec 2026 | gemini-3.5-flash-lite | 1 of 40 (intent 1) | 1/1 | 1/1 | 0 | 0 |
+
+The full 40-case evaluation has not been run yet. The smoke test only shows that
+the runner works with the real model; it is not a score.
 
 ## PostgreSQL connection
 
@@ -1359,3 +1404,4 @@ Not blocking, but worth deciding before the agent relies on them:
 - 2026-12-22: Claude Code (Claude Opus 5.5) built the agent tool layer (`backend/agent/tools.py`): the user's own MCP connection, the 13 model tools including the `tighten_limit` and `add_chat_allergy` wrappers, and the application-only `ProtectedActions`. It added conversation chat allergies to the catalogue, cart and checkout services through a trusted `X-Twiggy-Conversation` header, an application-only `CartService.relax_limits`, and `backend/services/conversations.py`. Nine tests with a scripted fake model and no real calls cover the tool list, tighten-only behaviour, chat-allergy injection, that no model tool creates an order, and descriptions. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the LangGraph agent (`backend/agent/graph.py`, `backend/agent/prompts.py`), saved conversation messages and pending approvals, the new-chat limit reset (`CartService.reset_request_limits`) and `POST /api/chat`. Six graph tests with a scripted fake model cover the 8-round limit, the prompt rules, a multi-turn "make it two" with an approval request and no order, a saved clarifying question, a new chat's fresh allergies and limits, and the endpoint's auth and validation. One real Gemini turn ("something spicy and veg under 300") was run on a rolled-back eval user. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the approval flow in `backend/approval/`: the single pending approval per conversation, exact-phrase approval checked before the model, two-step warning acknowledgement, cart-version voiding, expiry and single use, the Confirm and Decline endpoints, the model-side `ask_user_approval` request tool for the other protected actions, and the once-only offer to save a chat allergy to the profile. Tests use a scripted fake model only (0 real model calls). No commit or push.
+- 2026-12-23: Claude Code (Claude Opus 5.5) built the eval runner (`evals/`): it reads `intents.json` in place, adds request meanings in `evals/case_requirements.json`, scores database state with strict and adjusted success, labels impossible-as-written cases with a data fact, and counts violations and false order claims separately. Runner tests use scripted fake models, including a deliberately bad agent whose violations must all be reported. One real smoke case was run (intent 1: passed, 4 model calls, 18,058 input and 168 output tokens). The full eval was not run. No commit or push.
