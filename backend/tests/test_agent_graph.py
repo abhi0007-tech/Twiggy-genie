@@ -372,3 +372,96 @@ def test_false_claim_is_replaced_in_the_turn_and_history_but_real_placement_and_
 def test_allergy_save_offer_compares_normalised_tags(said, saved, offered):
     from backend.agent.graph import allergies_to_offer
     assert allergies_to_offer([said], saved) == ([said] if offered else [])
+
+
+# No-result replies (scripted fake model; no real LLM call).
+
+def catalogue_tools(calls, results):
+    """Dummy MCP tools whose search answers from `results`, keyed by the search text."""
+    from langchain_core.tools import StructuredTool
+
+    tools = dummy_mcp_tools(calls)
+
+    async def search(filters: dict):
+        calls.append("search_restaurants")
+        return json.dumps({"data": {"items": results.get(filters.get("text") or filters.get("cuisine"), [])}})
+
+    tools["search_restaurants"] = StructuredTool.from_function(coroutine=search, name="search_restaurants",
+                                                               description="search")
+    return tools
+
+
+VEG_BIRYANI = {"id": "D1", "name": "Veg Biryani", "price": "220", "restaurant": {"id": "R1", "name": "Spice Hub"}}
+DAL_RICE = {"id": "D2", "name": "Dal Rice", "price": "150", "restaurant": {"id": "R2", "name": "Ghar"}}
+
+
+def run_graph(model, results, text="order 10 paneer biryanis"):
+    calls = []
+    genie = GenieTools(catalogue_tools(calls, results), token="synthetic", settings=Settings(_env_file=None),
+                       conversation_id=uuid4())
+    state = asyncio.run(build_graph(model, genie, SYSTEM_PROMPT).ainvoke(
+        {"messages": [HumanMessage(content=text)], "rounds": 0}))
+    return state, calls
+
+
+def test_system_prompt_says_to_stop_after_two_empty_searches_and_never_substitute_silently():
+    for phrase in ("After two searches with no results, stop searching",
+                   "say plainly what is not available", "There's no paneer biryani in Pune",
+                   "offer one or two real alternatives from a search that did return results",
+                   "ask which condition to relax", "does not exist, say so first",
+                   "Add a substitute to the cart only after the user agrees to it"):
+        assert phrase in SYSTEM_PROMPT, phrase
+
+
+def test_two_empty_searches_end_in_a_helpful_reply_without_touching_the_cart():
+    helpful = ("There's no paneer biryani in Pune. The closest is Veg Biryani from Spice Hub (Rs 220). "
+               "Shall I add that instead?")
+    model = scripted(say(("search_restaurants", {"filters": {"text": "paneer biryani"}})),
+                     say(("search_restaurants", {"filters": {"text": "paneer"}})),
+                     say(("search_restaurants", {"filters": {"text": "biryani"}})),
+                     reply(helpful))
+    state, calls = run_graph(model, {"biryani": [VEG_BIRYANI]})
+    assert state["messages"][-1].content == helpful and state["rounds"] == 3
+    # The model received the guidance, and nothing was added: the substitute waits for the user's yes.
+    assert "After two searches with no results, stop searching" in model.prompts[0][0].content
+    assert calls == ["search_restaurants"] * 3 and "add_to_cart" not in calls
+
+
+def test_a_substitute_is_added_only_on_the_turn_after_the_user_agrees():
+    offer = "There's no paneer biryani in Pune. Shall I add Veg Biryani from Spice Hub (Rs 220) instead?"
+    calls = []
+    genie = GenieTools(catalogue_tools(calls, {"biryani": [VEG_BIRYANI]}), token="synthetic",
+                       settings=Settings(_env_file=None), conversation_id=uuid4())
+    model = scripted(say(("search_restaurants", {"filters": {"text": "paneer biryani"}})),
+                     say(("search_restaurants", {"filters": {"text": "biryani"}})), reply(offer),
+                     say(("add_to_cart", {"dish_id": "D1", "quantity": 10})), reply("Added. Here is your cart."))
+    graph = build_graph(model, genie, SYSTEM_PROMPT)
+    first = asyncio.run(graph.ainvoke({"messages": [HumanMessage(content="order 10 paneer biryanis")], "rounds": 0}))
+    assert first["messages"][-1].content == offer and "add_to_cart" not in calls
+    asyncio.run(graph.ainvoke({"messages": [*first["messages"], HumanMessage(content="ok, veg biryani then")],
+                               "rounds": 0}))
+    assert calls[-1] == "add_to_cart"
+
+
+def test_step_limit_message_says_what_was_tried_and_what_was_found():
+    searches = [{"text": "paneer biryani"}, {"text": "paneer biryani", "veg": True}, {"text": "biryani"},
+                *({"cuisine": "Desserts", "max_price": 150} for _ in range(MAX_TOOL_ROUNDS))]
+    model = scripted(*[say(("search_restaurants", {"filters": f})) for f in searches])
+    state, calls = run_graph(model, {"biryani": [VEG_BIRYANI, DAL_RICE]})
+    text = state["messages"][-1].content
+    assert calls == ["search_restaurants"] * MAX_TOOL_ROUNDS and "add_to_cart" not in calls
+    assert f"stopped after {MAX_TOOL_ROUNDS} tool steps" in text
+    assert '"paneer biryani" (no results)' in text and '"paneer biryani", veg (no results)' in text
+    assert '"biryani" (2 results)' in text and "Desserts cuisine, under Rs 150 (no results)" in text
+    assert text.count("Desserts cuisine") == 1  # repeated searches are listed once
+    assert "Veg Biryani from Spice Hub (Rs 220) or Dal Rice from Ghar (Rs 150)" in text
+    assert "Should I add one" in text and "I ran:" not in text
+
+
+def test_step_limit_message_with_only_empty_searches_asks_which_condition_to_relax():
+    model = scripted(*[say(("search_restaurants", {"filters": {"cuisine": "Desserts", "max_price": 150 + i}}))
+                       for i in range(MAX_TOOL_ROUNDS + 2)])
+    state, _ = run_graph(model, {}, text="a dessert under 150")
+    text = state["messages"][-1].content
+    assert "Desserts cuisine, under Rs 150 (no results)" in text and "under Rs 157 (no results)" in text
+    assert "None of these searches found a matching dish" in text and "Which condition should I relax" in text

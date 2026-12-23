@@ -108,11 +108,74 @@ def summarize_result(message: ToolMessage) -> str:
     return str(data)[:SUMMARY_CHARS]
 
 
+def describe_search(args: dict) -> str:
+    """A search's filters in plain words, e.g. 'Desserts under Rs 150'."""
+    filters = args.get("filters") if isinstance(args.get("filters"), dict) else args
+    parts = []
+    if filters.get("text"):
+        parts.append(f'"{filters["text"]}"')
+    if filters.get("cuisine"):
+        parts.append(f"{filters['cuisine']} cuisine")
+    if filters.get("veg"):
+        parts.append("veg")
+    if filters.get("spice_min"):
+        parts.append(f"spice {filters['spice_min']}+")
+    if filters.get("spice_max") not in (None, 5):
+        parts.append(f"spice up to {filters['spice_max']}")
+    if filters.get("max_price") is not None:
+        parts.append(f"under Rs {filters['max_price']}")
+    if filters.get("max_delivery_minutes") is not None:
+        parts.append(f"within {filters['max_delivery_minutes']} min")
+    if filters.get("min_rating") is not None:
+        parts.append(f"rated {filters['min_rating']}+")
+    return ", ".join(parts) or "anything"
+
+
+def search_items(message: ToolMessage) -> list[dict]:
+    try:
+        body = json.loads(text_of(message))
+    except ValueError:
+        return []
+    data = body.get("data", body) if isinstance(body, dict) else None
+    items = data.get("items") if isinstance(data, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
 def limit_reply(messages: list[BaseMessage], max_rounds: int) -> AIMessage:
-    done = Counter(m.name for m in messages if isinstance(m, ToolMessage) and m.status != "error")
-    steps = ", ".join(f"{name} x{count}" for name, count in done.items()) or "no successful steps"
-    return AIMessage(content=f"I stopped after {max_rounds} tool steps for this message. So far I ran: {steps}. "
-                             "Tell me how you'd like to continue.")
+    """Stop message: what was tried, what it found, and how the user can continue. Oldest message first."""
+    args_by_id = {call["id"]: call.get("args") or {} for message in messages if isinstance(message, AIMessage)
+                  for call in message.tool_calls or []}
+    searches, found, other = [], [], Counter()
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        if message.name != "search_restaurants" or message.status == "error":
+            other[message.name if message.status != "error" else f"{message.name} (failed)"] += 1
+            continue
+        items = search_items(message)
+        label = describe_search(args_by_id.get(message.tool_call_id, {}))
+        searches.append(f"{label} ({len(items) or 'no'} result{'' if len(items) == 1 else 's'})")
+        if items:
+            found = items
+    lines = [f"I stopped after {max_rounds} tool steps without finishing your request."]
+    if searches:
+        lines.append("I searched for: " + "; ".join(dict.fromkeys(searches)) + ".")
+    if other:
+        lines.append("Other steps: " + ", ".join(f"{name} x{count}" for name, count in other.items()) + ".")
+    if found:
+        options = []
+        for item in found[:2]:
+            restaurant = (item.get("restaurant") or {}).get("name")
+            options.append(f"{item.get('name')}" + (f" from {restaurant}" if restaurant else "")
+                           + (f" (Rs {item['price']})" if item.get("price") is not None else ""))
+        lines.append("The closest options I found: " + " or ".join(options) + ". Should I add one, or would you "
+                     "like to change the request?")
+    elif searches:
+        lines.append("None of these searches found a matching dish. Which condition should I relax, for example "
+                     "the dish, the cuisine or the price?")
+    else:
+        lines.append("Tell me how you'd like to continue.")
+    return AIMessage(content=" ".join(lines))
 
 
 def build_graph(model: BaseChatModel, genie: GenieTools, system_prompt: str, *,
@@ -133,7 +196,7 @@ def build_graph(model: BaseChatModel, genie: GenieTools, system_prompt: str, *,
             if isinstance(message, HumanMessage):
                 break
             turn.append(message)
-        return {"messages": [limit_reply(turn, max_rounds)]}
+        return {"messages": [limit_reply(turn[::-1], max_rounds)]}
 
     def after_model(state: AgentState):
         return "tools" if getattr(state["messages"][-1], "tool_calls", None) else END
