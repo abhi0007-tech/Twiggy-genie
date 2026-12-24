@@ -1,18 +1,9 @@
 import { API_BASE_URL } from '../config.js'
 
-/** A failed API call, with the backend's own code and message when it sent one. */
-export class ApiError extends Error {
-  /**
-   * @param {{status: number, code?: string|null, message: string, fieldErrors?: Record<string, string>}} details
-   */
-  constructor({ status, code = null, message, fieldErrors = {} }) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-    this.code = code
-    this.fieldErrors = fieldErrors
-  }
-}
+import { ApiError } from './errors.js'
+import { readSse } from './sse.js'
+
+export { ApiError }
 
 const NETWORK_MESSAGE = "Can't reach Twiggy Genie. Check your connection and try again."
 
@@ -106,60 +97,33 @@ export async function request(path, options = {}) {
   }
 }
 
-function parseSseBlock(block) {
-  const event = { event: 'message', id: null, data: '' }
-  const data = []
-  for (const line of block.split('\n')) {
-    if (!line || line.startsWith(':')) continue
-    const colon = line.indexOf(':')
-    const field = colon === -1 ? line : line.slice(0, colon)
-    let value = colon === -1 ? '' : line.slice(colon + 1)
-    if (value.startsWith(' ')) value = value.slice(1)
-    if (field === 'event') event.event = value
-    else if (field === 'id') event.id = value
-    else if (field === 'data') data.push(value)
-  }
-  if (data.length === 0) return null
-  event.data = data.join('\n')
-  try {
-    event.data = JSON.parse(event.data)
-  } catch {
-    // Leave non-JSON data as text.
-  }
-  return event
-}
-
 /**
  * Read a server-sent event stream with fetch, so the bearer token travels in the
  * Authorization header (EventSource cannot send headers, and tokens must not go
- * in URLs). Resolves when the server ends the stream; abort with `signal`.
+ * in URLs). Yields {event, id, data} until the server ends the stream; abort with
+ * `signal`. HTTP errors before the stream starts are thrown as usual.
+ *
+ * @param {string} path
+ * @param {{token: string, signal?: AbortSignal, method?: string, body?: any}} options
+ * @returns {AsyncGenerator<{event: string, id: string|null, data: any}>}
+ */
+export async function* eventStream(path, { token, signal, method = 'GET', body }) {
+  const response = await send(path, { method, body, token, signal, accept: 'text/event-stream' })
+  if (!response.body) throw new ApiError({ status: response.status, message: 'Live updates are not supported here.' })
+  try {
+    yield* readSse(response.body)
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error
+    throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message: 'Live updates were interrupted.' })
+  }
+}
+
+/**
+ * The same stream with a callback per event. Resolves when the server ends it.
  *
  * @param {string} path
  * @param {{token: string, signal?: AbortSignal, onEvent: (event: {event: string, id: string|null, data: any}) => void, method?: string, body?: any}} options
  */
-export async function streamEvents(path, { token, signal, onEvent, method = 'GET', body }) {
-  const response = await send(path, { method, body, token, signal, accept: 'text/event-stream' })
-  if (!response.body) throw new ApiError({ status: response.status, message: 'Live updates are not supported here.' })
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  try {
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n')
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary !== -1) {
-        const parsed = parseSseBlock(buffer.slice(0, boundary))
-        buffer = buffer.slice(boundary + 2)
-        if (parsed) onEvent(parsed)
-        boundary = buffer.indexOf('\n\n')
-      }
-    }
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error
-    throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message: 'Live updates were interrupted.' })
-  } finally {
-    reader.releaseLock()
-  }
+export async function streamEvents(path, { onEvent, ...options }) {
+  for await (const event of eventStream(path, options)) onEvent(event)
 }

@@ -16,15 +16,16 @@ import WorkspaceHeader from './WorkspaceHeader.jsx'
 
 function Workspace({ profile, addresses }) {
   const cart = useCart()
-  const chat = useChat()
+  // The backend uses the cart's address; before a cart exists, the earliest saved one.
+  // Chat sends this same address with every turn.
+  const address = addresses.find((item) => item.id === cart.cart?.address_id) ?? addresses[0] ?? null
+  const chat = useChat({ addressId: address?.id ?? null })
   const [draft, setDraft] = useState('')
   const [confirmingNewChat, setConfirmingNewChat] = useState(false)
   // 'chat' or 'search'. Both stay mounted, so switching never loses the chat or the results.
   const [view, setView] = useState('chat')
   const [searchRequest, setSearchRequest] = useState(null)
   const composer = useRef(null)
-  // The backend uses the cart's address; before a cart exists, the earliest saved one.
-  const address = addresses.find((item) => item.id === cart.cart?.address_id) ?? addresses[0] ?? null
   const limits = requestLimits(cart.cart)
 
   function openSearch(text) {
