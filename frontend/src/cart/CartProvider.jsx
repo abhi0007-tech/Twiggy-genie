@@ -17,6 +17,9 @@ export default function CartProvider({ children }) {
   const [pending, setPending] = useState(null)
   const [actionError, setActionError] = useState(null)
   const busy = useRef(false)
+  // Each request takes a number; only the newest response may replace the cart, so a
+  // slow older reply never overwrites a newer one.
+  const sequence = useRef(0)
 
   const apply = useCallback((cart) => setState({ status: 'ready', cart, missing: null, error: null }), [])
 
@@ -29,44 +32,59 @@ export default function CartProvider({ children }) {
   }, [])
 
   const refresh = useCallback(async () => {
+    const mine = ++sequence.current
     try {
-      apply(await cartApi.get(token))
+      const cart = await cartApi.get(token)
+      if (mine === sequence.current) apply(cart)
     } catch (error) {
-      if (!failed(error)) setState((previous) => ({ ...previous, status: previous.cart ? 'ready' : 'error', error }))
+      if (mine !== sequence.current || failed(error)) return
+      setState((previous) => ({ ...previous, status: previous.cart ? 'ready' : 'error', error }))
     }
   }, [token, apply, failed])
 
   useEffect(() => {
+    const mine = ++sequence.current
     let current = true
+    const latest = () => current && mine === sequence.current
     cartApi.get(token).then(
-      (cart) => current && apply(cart),
-      (error) => current && !failed(error) && setState({ status: 'error', cart: null, missing: null, error }),
+      (cart) => latest() && apply(cart),
+      (error) => latest() && !failed(error) && setState({ status: 'error', cart: null, missing: null, error }),
     )
     return () => {
       current = false
     }
   }, [token, apply, failed])
 
+  /**
+   * Run one cart change. Resolves to {ok: true}, {ok: false, skipped: true} when
+   * another change is still running, or {ok: false, code, message} with the
+   * backend's code. `quiet` keeps the error out of the cart panel (the caller shows it).
+   */
   const change = useCallback(
-    async (action, dishId, call) => {
+    async (action, dishId, call, { quiet = false } = {}) => {
       // A ref, not state: a fast double click must not send two requests.
-      if (busy.current) return false
+      if (busy.current) return { ok: false, skipped: true }
       busy.current = true
       setPending({ dishId, action })
       setActionError(null)
+      const mine = ++sequence.current
       try {
-        apply(await call())
-        return true
+        const cart = await call()
+        if (mine === sequence.current) apply(cart)
+        return { ok: true }
       } catch (error) {
-        if (!failed(error)) {
-          setActionError({
-            code: error instanceof ApiError ? error.code : null,
-            message: error instanceof ApiError ? error.message : 'The cart could not be updated. Please try again.',
-          })
-          // The cart may have changed elsewhere (for example in chat): show the server's copy.
-          if (error instanceof ApiError && error.code === 'CART_ITEM_NOT_FOUND') await refresh()
+        const result = {
+          ok: false,
+          code: error instanceof ApiError ? error.code : null,
+          status: error instanceof ApiError ? error.status : null,
+          message: error instanceof ApiError ? error.message : 'The cart could not be updated. Please try again.',
         }
-        return false
+        if (!failed(error)) {
+          if (!quiet) setActionError({ code: result.code, message: result.message })
+          // The cart may have changed elsewhere (for example in chat): show the server's copy.
+          if (result.code === 'CART_ITEM_NOT_FOUND') await refresh()
+        }
+        return result
       } finally {
         busy.current = false
         setPending(null)
@@ -81,7 +99,7 @@ export default function CartProvider({ children }) {
       pending,
       actionError,
       refresh,
-      add: (dishId, quantity = 1) => change('add', dishId, () => cartApi.add(token, dishId, quantity)),
+      add: (dishId, quantity = 1, options) => change('add', dishId, () => cartApi.add(token, dishId, quantity), options),
       setQuantity: (dishId, quantity) => change('quantity', dishId, () => cartApi.setQuantity(token, dishId, quantity)),
       remove: (dishId) => change('remove', dishId, () => cartApi.remove(token, dishId)),
       clearActionError: () => setActionError(null),
