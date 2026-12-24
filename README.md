@@ -1243,6 +1243,40 @@ and the CSS import in `src/index.css`; no separate PostCSS configuration is need
 - The header shows the earliest saved address. There is no address switcher.
 - Chat streams whole messages and tool steps as they happen, not token by token.
 
+## Deploying
+
+`render.yaml` describes two Render services: the backend web service
+`twiggy-genie` and the static site `twiggy-genie-web`. Auto-deploy is off for
+both, so deploy each by hand. The backend is pinned to the Singapore region,
+next to the Neon database; a service's region cannot be changed after it is
+created. Variables with no value in `render.yaml` are set in the Render
+dashboard; never commit their values.
+
+1. **Backend first.** Create the web service and set:
+   - `APP_ENV`: `production`
+   - `DATABASE_URL`: the Neon connection URL
+   - `JWT_SECRET`: a random secret of at least 32 bytes
+   - `LLM_API_KEY`: the model key. `LLM_PROVIDER` (`google_genai`) and
+     `LLM_MODEL` (`gemini-3.5-flash-lite`) are already set in `render.yaml`.
+   - `MCP_SERVER_URL`: `https://<backend host>/mcp`
+   - `MCP_ALLOWED_HOSTS`: `["<backend host>"]`, the bare hostname
+   - `MCP_ALLOWED_ORIGINS` is already `[]` in `render.yaml`: no browser calls `/mcp`.
+   - `FRONTEND_URL`: leave for step 3
+
+   Deploy, then open `https://<backend host>/health`. It should return
+   `{"status":"healthy"}`. `python scripts/smoke_live.py https://<backend host>`
+   checks the MCP order flow; each run leaves one eval user and one cancelled
+   order in the database.
+2. **Then the frontend.** Create the static site and set `VITE_API_BASE_URL` to
+   `https://<backend host>` (no trailing slash). It is copied into the build, so
+   changing it needs a new deploy. Deploy it.
+3. **Connect them.** Set the backend's `FRONTEND_URL` to `https://<frontend host>`
+   (no trailing slash) and redeploy the backend. Until then the browser's
+   requests are refused by CORS.
+4. **Check.** Open the frontend URL in a private window. The sign-in page should
+   load, and signing in should work with no CORS errors in the browser console.
+   Reload on `/login` to check that the rewrite works.
+
 ## Verification
 
 From the repository root:
