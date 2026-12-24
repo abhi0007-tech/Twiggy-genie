@@ -12,8 +12,7 @@ Cart MCP tools reuse the Python cart service. MCP `clear_cart` only returns
 order listing and order SSE are implemented. Day 4 added Genie, the LangGraph
 agent, with the approval flow and the eval runner. The chat UI, the approval
 buttons and cart REST endpoints for the live cart are Day 5 work.
-See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and
-[the implementation plan](docs/PLAN.md) for later work.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and what is not built.
 
 **LLM selection: DEFERRED to Day 4.** This supersedes the plan's original Day 1
 model-selection schedule. No LLM key is needed for Day 1 checks or Day 2 setup.
