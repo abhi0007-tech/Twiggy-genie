@@ -65,6 +65,13 @@ class ApproveRequest(BaseModel):
     acknowledge_warnings: bool = False
 
 
+class ReviewRequest(BaseModel):
+    """The Review order button. Optionally one of the user's saved addresses; never an ID or an amount."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    address_id: UUID | None = None
+
+
 def mcp_base(settings: Settings) -> str:
     url = settings.mcp_server_url.rstrip("/")
     return url[: -len("/mcp")] if url.endswith("/mcp") else url
@@ -232,6 +239,20 @@ async def approve(conversation_id: UUID, request: Request, data: ApproveRequest 
         await flow.save_exchange(user, conversation_id, settings, "(pressed Confirm)", reply)
     except ProviderAuthFailed:
         raise HTTPException(status_code=503, detail=LLM_AUTH_FAILED) from None
+    return ChatResponse(conversation_id=conversation_id, reply=reply, events=events)
+
+
+@router.post("/chat/{conversation_id}/review", response_model=ChatResponse)
+async def review(conversation_id: UUID, data: ReviewRequest | None = None, token: str = Depends(require_bearer_token),
+                 settings: Settings = Depends(get_auth_settings)) -> ChatResponse:
+    """The Review order button: a fresh preview of the current cart as the pending approval.
+
+    No model call and nothing added to the chat history. Confirm still goes through
+    /approve. Preview rejections keep their codes and HTTP statuses.
+    """
+    address_id = (data or ReviewRequest()).address_id
+    user = await authenticate(token, settings, address_id)
+    reply, events = await flow.review(user, conversation_id, settings=settings, address_id=address_id)
     return ChatResponse(conversation_id=conversation_id, reply=reply, events=events)
 
 

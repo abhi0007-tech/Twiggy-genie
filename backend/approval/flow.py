@@ -15,7 +15,8 @@ from backend.agent.tools import GenieTools, ProtectedActions, call_mcp
 from backend.approval import store
 from backend.approval.rules import describe, error_words, warning_lines
 from backend.config import Settings
-from backend.services import conversations
+from backend.schemas.checkout import OrderPreview
+from backend.services import checkout, conversations
 from backend.services.catalogue import CatalogueError
 
 
@@ -47,6 +48,7 @@ def approval_event(pending: store.Pending) -> dict:
         # The confirmation id stays server-side: Confirm runs the stored pending approval,
         # so the client never needs it and never sends it.
         event.update({key: payload[key] for key in ("total", "delivery_minutes", "warning_codes", "items")})
+        event.update({key: payload.get(key) for key in ("restaurant_name", "address", "limits")})
         event["warnings"] = warning_lines(payload)
         event["needs_acknowledgement"] = bool(payload["warning_codes"])
     return event
@@ -63,10 +65,35 @@ async def ready_preview(genie: GenieTools) -> dict | None:
 
 
 async def request_order(user, conversation_id: UUID, settings: Settings, preview: dict) -> dict:
-    """Store an order preview as the pending approval and return its event."""
-    pending = await in_session(lambda s: store.store_pending(s, user.token, settings, conversation_id,
-                                                             "place_order", order_payload(preview)))
-    return approval_event(pending)
+    """Store an order preview as the pending approval and return its event.
+
+    The restaurant, address and limits come from the confirmation's own snapshots."""
+    def store_it(session):
+        details = checkout.confirmation_details(session, user.token, settings, preview["confirmation_id"])
+        return store.store_pending(session, user.token, settings, conversation_id, "place_order",
+                                   {**order_payload(preview), **details})
+    return approval_event(await in_session(store_it))
+
+
+REVIEW_READY = "Here is your order to review. Press Confirm to place it, or Decline to leave it."
+
+
+async def review(user, conversation_id: UUID, *, settings: Settings, address_id: UUID | None = None
+                 ) -> tuple[str, list[dict]]:
+    """The Review order button: preview the current cart and make it the pending approval.
+
+    No model call. The same checkout preview the preview_order tool runs, with this
+    conversation's allergies and the cart's limits; a rejection is raised as its
+    CartError (code and HTTP status) and nothing is stored. Never places an order.
+    """
+    def preview_cart(session):
+        conversations.owned_conversation(session, user.token, settings, conversation_id)
+        request = {"address_id": address_id} if address_id is not None else {}
+        result = checkout.preview_order(session, user.token, settings, request, conversation_id=conversation_id)
+        return OrderPreview.model_validate(result).model_dump(mode="json")
+
+    preview = await in_session(preview_cart)
+    return REVIEW_READY, [await request_order(user, conversation_id, settings, preview)]
 
 
 async def _new_preview(user, conversation_id, settings, genie) -> tuple[str, list[dict]]:
@@ -144,7 +171,8 @@ async def _execute(pending: store.Pending, protected: ProtectedActions, user, se
         order = result["data"]
         return (f"Your order is placed. Order {order['order_id']}, total Rs {order['total']}, arriving in about "
                 f"{round(float(order['delivery_minutes']))} minutes.",
-                [{"type": "order_placed", **order}])
+                [{"type": "order_placed", **order, "items": payload["items"],
+                  **{key: payload.get(key) for key in ("restaurant_name", "address")}}])
     if pending.action == "cancel_order":
         result = await protected.cancel_order(payload["order_id"])
         if "data" not in result:

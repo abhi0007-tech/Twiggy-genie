@@ -7,6 +7,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.auth import resolve_current_user
 from backend.config import Settings
 from backend.models import (
     Address, Cart, CartItem, Conversation, Dish, Order, OrderConfirmation, OrderItem,
@@ -91,6 +92,27 @@ def preview_order(session: Session, token: str, settings: Settings,
         return OrderPreview(confirmation_id=confirmation.id, expires_at=confirmation.expires_at,
                             items=view.items, total=view.total, delivery_minutes=view.delivery_minutes,
                             warning_codes=confirmation.warning_codes)
+
+
+def confirmation_details(session: Session, token: str, settings: Settings, confirmation_id: UUID | str) -> dict:
+    """What a confirmation is for, read from its own snapshots: restaurant name,
+    delivery address (no coordinates) and the limits that applied. Read-only; the
+    confirmation must belong to the token's user."""
+    user = resolve_current_user(token, session, settings)
+    confirmation = session.scalar(select(OrderConfirmation).where(
+        OrderConfirmation.id == UUID(str(confirmation_id)), OrderConfirmation.user_id == user.id))
+    if confirmation is None:
+        reject_confirmation("CONFIRMATION_NOT_FOUND")
+    restaurant_ids = {item["restaurant_id"] for item in confirmation.items_snapshot}
+    name = session.scalar(select(Restaurant.name).where(Restaurant.id == next(iter(restaurant_ids)))) \
+        if len(restaurant_ids) == 1 else None
+    address, limits = confirmation.address_snapshot, confirmation.limits_snapshot
+    return {
+        "restaurant_name": name,
+        "address": {key: address.get(key) for key in ("label", "address_line", "city")},
+        "limits": {key: limits.get(key) for key in ("budget_limit", "budget_source", "eta_limit_minutes",
+                                                     "eta_source")},
+    }
 
 
 def validate_confirmation(session: Session, token: str, settings: Settings,
