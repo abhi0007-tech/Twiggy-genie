@@ -99,6 +99,14 @@ export const conversationsApi = {
 }
 
 export const ordersApi = {
+  /** GET /api/orders: newest first, at most 20; active=true leaves out DELIVERED and CANCELLED. */
+  list: (token, { active = false } = {}) => request('/api/orders', { token, query: active ? { active: 'true' } : undefined }),
+  /** GET /api/orders/{id} -> OrderDetailRead */
+  get: (token, orderId, { signal } = {}) => request(`/api/orders/${path(orderId)}`, { token, signal }),
+  /** POST /api/orders/{id}/cancel with {confirm: true}: the user's own button, never the agent. 409 ORDER_NOT_CANCELLABLE. */
+  cancel: (token, orderId) => request(`/api/orders/${path(orderId)}/cancel`, { method: 'POST', token, body: { confirm: true } }),
+  /** The same events stream as an async iterator, so the reader can stop at a terminal status. */
+  statusEvents: (token, orderId, { signal } = {}) => eventStream(`/api/orders/${path(orderId)}/events`, { token, signal }),
   /** GET /api/orders/{id}/events: `status` events until DELIVERED or CANCELLED. */
   streamStatus: (token, orderId, { signal, onEvent }) =>
     streamEvents(`/api/orders/${path(orderId)}/events`, { token, signal, onEvent }),

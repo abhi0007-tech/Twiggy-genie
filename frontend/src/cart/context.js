@@ -9,7 +9,7 @@ export const CartContext = createContext(null)
  * @typedef {{ok: boolean, skipped?: boolean, code?: string|null, status?: number|null, message?: string}} ChangeResult
  * @returns {{status: 'loading'|'ready'|'needs-profile'|'error', cart: object|null, missing: string|null,
  *   error: Error|null, pending: {dishId: string, action: string}|null, actionError: {code: string|null, message: string}|null,
- *   refresh: () => Promise<void>, add: (dishId: string, quantity?: number, options?: {quiet?: boolean}) => Promise<ChangeResult>,
+ *   refresh: () => Promise<void>, subscribe: (listener: (result: ChangeResult) => void) => () => void, add: (dishId: string, quantity?: number, options?: {quiet?: boolean}) => Promise<ChangeResult>,
  *   setQuantity: (dishId: string, quantity: number) => Promise<ChangeResult>, remove: (dishId: string) => Promise<ChangeResult>,
  *   clearActionError: () => void}}
  */
