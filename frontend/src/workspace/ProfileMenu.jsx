@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/context.js'
 
 /** Initials button with a small menu: profile and sign out. No name exists, so the email's initial. */
-export default function ProfileMenu() {
+export default function ProfileMenu({ address } = {}) {
   const { user, signOut } = useAuth()
   const [open, setOpen] = useState(false)
   const menuId = useId()
@@ -13,7 +13,9 @@ export default function ProfileMenu() {
 
   useEffect(() => {
     if (!open) return undefined
-    root.current?.querySelector('[role="menuitem"]')?.focus()
+    // The first item that is shown (the address item is hidden on wider screens).
+    const items = [...(root.current?.querySelectorAll('[role="menuitem"]') ?? [])]
+    items.find((item) => item.getClientRects().length > 0)?.focus()
     const onPointer = (event) => {
       if (!root.current?.contains(event.target)) setOpen(false)
     }
@@ -41,10 +43,10 @@ export default function ProfileMenu() {
         aria-expanded={open}
         aria-controls={menuId}
         aria-label={`Account menu for ${user?.email ?? 'your account'}`}
-        className="inline-flex items-center gap-1.5 rounded-full p-1 hover:bg-brand-pale"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-full p-0.5 hover:bg-brand-pale sm:p-1"
       >
         <span className="inline-flex size-10 items-center justify-center rounded-full bg-brand-pale font-bold text-ink">{initial}</span>
-        <svg viewBox="0 0 16 16" className="size-4 text-muted" aria-hidden="true">
+        <svg viewBox="0 0 16 16" className="hidden size-4 text-muted sm:block" aria-hidden="true">
           <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
@@ -53,17 +55,22 @@ export default function ProfileMenu() {
           id={menuId}
           role="menu"
           aria-label="Account"
-          className="absolute right-0 z-30 mt-2 w-64 rounded-card border border-line bg-surface p-2 shadow-lg shadow-ink/5"
+          className="absolute right-0 z-30 mt-2 w-[min(16rem,calc(100vw-1.5rem))] rounded-card border border-line bg-surface p-2 shadow-lg shadow-ink/5"
         >
           <p className="truncate px-3 py-2 text-sm text-muted">{user?.email}</p>
-          <Link role="menuitem" to="/profile" className="block rounded-field px-3 py-2 font-semibold hover:bg-brand-pale focus:bg-brand-pale">
+          {/* Phones have no room for the address in the header, so it is here. */}
+          <Link role="menuitem" to="/profile" className="flex min-h-11 flex-col justify-center rounded-field px-3 py-1 hover:bg-brand-pale focus:bg-brand-pale sm:hidden">
+            <span className="text-xs text-muted">Delivering to</span>
+            <span className="truncate font-semibold">{address ? `${address.label} · ${address.city}` : 'Add an address'}</span>
+          </Link>
+          <Link role="menuitem" to="/profile" className="flex min-h-11 items-center rounded-field px-3 font-semibold hover:bg-brand-pale focus:bg-brand-pale">
             Profile & preferences
           </Link>
           <button
             type="button"
             role="menuitem"
             onClick={signOut}
-            className="block w-full rounded-field px-3 py-2 text-left font-semibold hover:bg-brand-pale focus:bg-brand-pale"
+            className="flex min-h-11 w-full items-center rounded-field px-3 text-left font-semibold hover:bg-brand-pale focus:bg-brand-pale"
           >
             Sign out
           </button>

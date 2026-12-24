@@ -253,7 +253,7 @@ export default function SearchView({ request, onBack, locked }) {
             onChange={(event) => setForm({ ...form, text: event.target.value })}
             placeholder="Search dishes or restaurants"
             aria-invalid={errors.text ? true : undefined}
-            className="min-h-11 w-full rounded-field border border-line bg-white px-3.5 text-[15px] placeholder:text-muted/80 focus:border-brand-strong focus:outline-none"
+            className="min-h-11 w-full rounded-field border border-line bg-white px-3.5 text-base placeholder:text-muted focus:border-brand-strong focus:outline-none"
           />
           <Button type="submit" loading={results.status === 'loading'}>
             Search
@@ -281,7 +281,7 @@ export default function SearchView({ request, onBack, locked }) {
               onChange={(event) => setForm({ ...form, maxPrice: event.target.value })}
               placeholder="Any"
               aria-invalid={errors.maxPrice ? true : undefined}
-              className={`min-h-10 w-28 rounded-field border bg-white px-3 focus:border-brand-strong focus:outline-none ${errors.maxPrice ? 'border-danger' : 'border-line'}`}
+              className={`min-h-11 w-28 rounded-field border bg-white px-3 text-base focus:border-brand-strong focus:outline-none ${errors.maxPrice ? 'border-danger' : 'border-line'}`}
             />
           </div>
           <div>
@@ -292,7 +292,7 @@ export default function SearchView({ request, onBack, locked }) {
               id={ids.rating}
               value={form.minRating}
               onChange={(event) => setForm({ ...form, minRating: event.target.value })}
-              className="min-h-10 rounded-field border border-line bg-white px-3 focus:border-brand-strong focus:outline-none"
+              className="min-h-11 rounded-field border border-line bg-white px-3 text-base focus:border-brand-strong focus:outline-none"
             >
               <option value="">Any</option>
               {['3', '3.5', '4', '4.5'].map((value) => (

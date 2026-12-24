@@ -9,7 +9,7 @@ import { BrandLogo } from './brand/Brand.jsx'
 export default function AuthShell({ headline, subhead, photo, photoAlt, topLink, children, below }) {
   return (
     <div className="flex min-h-dvh flex-col overflow-x-hidden">
-      <header className="flex items-center justify-between gap-4 px-5 pt-5 sm:px-10 sm:pt-7">
+      <header className="flex items-center justify-between gap-4 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-10 sm:pt-[max(1.75rem,env(safe-area-inset-top))]">
         <Link to="/login" aria-label="Twiggy Genie">
           <BrandLogo className="h-8 w-auto sm:h-10" />
         </Link>

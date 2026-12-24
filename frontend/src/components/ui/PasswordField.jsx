@@ -24,7 +24,7 @@ export default function PasswordField(props) {
           onClick={() => setVisible((value) => !value)}
           aria-label={visible ? 'Hide password' : 'Show password'}
           aria-pressed={visible}
-          className="inline-flex size-10 items-center justify-center rounded-field text-muted hover:text-ink"
+          className="inline-flex size-10 items-center justify-center rounded-field text-muted pointer-coarse:size-11 hover:text-ink"
         >
           <EyeIcon open={!visible} />
         </button>

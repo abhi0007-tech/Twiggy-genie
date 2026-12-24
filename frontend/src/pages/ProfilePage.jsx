@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ApiError } from '../api/client.js'
 import { profileApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
+import usePageTitle from '../hooks/usePageTitle.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
 import SimpleHeader from '../components/SimpleHeader.jsx'
 import Alert from '../components/ui/Alert.jsx'
@@ -60,6 +61,7 @@ function PreferencesCard({ token, profile, onSaved }) {
 }
 
 export default function ProfilePage() {
+  usePageTitle('Profile & preferences')
   const { token, user, signOut } = useAuth()
   const data = useProfileData(token)
 

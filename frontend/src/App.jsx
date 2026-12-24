@@ -6,7 +6,7 @@ import LoginPage from './pages/LoginPage.jsx'
 import OnboardingPage from './pages/OnboardingPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
-import StagePlaceholder from './pages/StagePlaceholder.jsx'
+import NotFoundPage from './pages/NotFoundPage.jsx'
 import WorkspacePage from './workspace/WorkspacePage.jsx'
 import OnboardingGate from './profile/OnboardingGate.jsx'
 
@@ -28,7 +28,7 @@ export default function App() {
               <Route path="/onboarding" element={<OnboardingPage />} />
               <Route path="/profile" element={<ProfilePage />} />
             </Route>
-            <Route path="*" element={<StagePlaceholder title="Page not found" message="That page doesn't exist." links={[{ to: '/', label: 'Go home' }]} />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>

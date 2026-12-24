@@ -3,12 +3,12 @@ import Spinner from './Spinner.jsx'
 const VARIANTS = {
   primary: 'bg-brand-strong text-white hover:bg-brand-deep disabled:bg-brand-strong/50',
   secondary: 'border border-line bg-surface text-ink hover:border-brand-strong hover:text-brand-deep disabled:text-muted',
-  ghost: 'text-brand-strong hover:bg-brand-pale disabled:text-muted',
+  ghost: 'text-brand-strong hover:bg-brand-pale hover:text-brand-deep disabled:text-muted',
   danger: 'bg-danger text-white hover:bg-danger/90 disabled:bg-danger/50',
 }
 
 const SIZES = {
-  sm: 'min-h-9 px-3 text-sm',
+  sm: 'min-h-9 px-3 text-sm pointer-coarse:min-h-11',
   md: 'min-h-11 px-4 text-[15px]',
   lg: 'min-h-12 px-6 text-base',
 }

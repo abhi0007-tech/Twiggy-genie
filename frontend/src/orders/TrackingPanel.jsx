@@ -20,7 +20,7 @@ function useNow(active) {
 
 const MARKERS = {
   done: 'border-success bg-success text-white',
-  current: 'border-brand-strong bg-brand-pale text-brand-strong',
+  current: 'border-brand-strong bg-brand-pale text-brand-deep',
   upcoming: 'border-line bg-surface text-muted',
   skipped: 'border-line bg-surface text-muted',
 }

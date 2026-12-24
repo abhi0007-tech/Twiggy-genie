@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ApiError } from '../api/client.js'
 import biryani from '../assets/biryani-hero.webp'
 import { useAuth } from '../auth/context.js'
+import usePageTitle from '../hooks/usePageTitle.js'
 import AuthShell, { AuthCard, TextLink } from '../components/AuthShell.jsx'
 import { BrandIcon } from '../components/brand/Brand.jsx'
 import Alert from '../components/ui/Alert.jsx'
@@ -30,6 +31,7 @@ function ExampleChat() {
 }
 
 export default function LoginPage() {
+  usePageTitle('Sign in')
   const { signIn, notice, clearNotice } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
