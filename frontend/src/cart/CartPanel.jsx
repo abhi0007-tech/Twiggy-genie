@@ -6,6 +6,7 @@ import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
 import { minutes, rupees } from '../format.js'
+import { reviewState } from '../chat/review.js'
 import { useCart } from './context.js'
 import { requestLimits } from './limits.js'
 import useRestaurantName from './useRestaurantName.js'
@@ -164,14 +165,24 @@ function NeedsProfile({ missing }) {
 }
 
 /** The right-hand panel: the server's cart, its limits and the order total. */
-/** `locked` (Genie is working on a turn) disables the cart buttons so two changes never race. */
-export default function CartPanel({ profile, locked = false }) {
+/**
+ * `locked` (Genie is working on a turn) disables the cart buttons so two changes never race.
+ * `onReview` is the Review order button; it stays disabled while `approvalPending` or anything else is pending.
+ */
+export default function CartPanel({ profile, locked = false, onReview, approvalPending = false, reviewing = false }) {
   const { token } = useAuth()
   const cart = useCart()
   const view = cart.cart
   const restaurantName = useRestaurantName(token, view?.restaurant_id, view?.address_id)
   const items = view?.items ?? []
   const disabled = cart.pending !== null || locked
+  const review = reviewState({
+    itemCount: items.length,
+    cartReady: cart.status === 'ready',
+    cartBusy: cart.pending !== null,
+    chatBusy: locked,
+    approvalPending,
+  })
 
   return (
     <aside aria-labelledby="cart-title" className="flex min-h-0 flex-col bg-surface/60 lg:border-l lg:border-line">
@@ -258,13 +269,19 @@ export default function CartPanel({ profile, locked = false }) {
             <span className="font-semibold">Total</span>
             <span className="text-2xl font-extrabold">{rupees(view?.total ?? 0)}</span>
           </p>
-          <Button size="lg" disabled aria-describedby={items.length ? 'review-note' : undefined}>
+          <Button
+            size="lg"
+            onClick={onReview}
+            disabled={review.disabled || reviewing || !onReview}
+            loading={reviewing}
+            aria-describedby={review.reason ? 'review-note' : undefined}
+          >
             Review order
           </Button>
         </div>
-        {items.length ? (
+        {review.reason && !reviewing ? (
           <p id="review-note" className="mt-2 text-xs text-muted">
-            Reviewing and confirming an order is added in the next step.
+            {review.reason}
           </p>
         ) : null}
       </div>

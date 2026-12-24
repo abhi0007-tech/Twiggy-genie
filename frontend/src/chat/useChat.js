@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { chatApi } from '../api/endpoints.js'
+import { chatApi, conversationsApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
 import { useCart } from '../cart/context.js'
 import { nextActiveApproval, resultMessages } from './approval.js'
 import { chatErrorMessage } from './errors.js'
+import { reviewErrorMessage, runReview } from './review.js'
 import { applyEvent, changesCart, finishTurn, newTurn } from './events.js'
 import { chatTurn } from './transport.js'
 
@@ -26,7 +27,7 @@ export default function useChat({ addressId = null } = {}) {
   const [conversationId, setConversationId] = useState(null)
   const [activeApproval, setActiveApproval] = useState(null)
   const [running, setRunning] = useState(false)
-  const [deciding, setDeciding] = useState(null) // 'approve' | 'decline' | null
+  const [deciding, setDeciding] = useState(null) // 'approve' | 'decline' | 'review' | null
   const busy = useRef(false)
   const reading = useRef(null)
 
@@ -82,6 +83,23 @@ export default function useChat({ addressId = null } = {}) {
     [token, conversationId, addressId, refreshCart],
   )
 
+  /**
+   * Show an /approve, /decline or /review response. Shown in the timeline only:
+   * the server keeps the conversation, and nothing here is stored as chat history.
+   * A review's reply is the server's own fixed sentence, shown above its card.
+   */
+  const showResponse = useCallback((response, { replyAsText = false } = {}) => {
+    const events = response.events ?? []
+    const notices = resultMessages(events, response.reply).map((notice) => ({ id: id(), role: 'notice', ...notice }))
+    // A fresh preview (a review, or after expiry or a cart change) arrives as a new approval_request.
+    const fresh = events.filter((event) => event.type === 'approval_request')
+    const shown = replyAsText && response.reply ? [{ type: 'text', content: response.reply }, ...events] : events
+    const freshTurn = fresh.length ? [{ id: id(), role: 'genie', turn: finishTurn(shown.reduce(applyEvent, newTurn())) }] : []
+    setMessages((list) => [...list, ...notices, ...freshTurn])
+    // The fresh turn holds the same event objects, so the new card is found by identity.
+    setActiveApproval(nextActiveApproval(null, events))
+  }, [])
+
   /** Confirm or Decline: runs only the server's stored pending approval for this conversation. */
   const decide = useCallback(
     async (kind, acknowledgeWarnings = false) => {
@@ -93,16 +111,7 @@ export default function useChat({ addressId = null } = {}) {
           kind === 'approve'
             ? await chatApi.approve(token, conversationId, acknowledgeWarnings)
             : await chatApi.decline(token, conversationId)
-        const events = response.events ?? []
-        const notices = resultMessages(events, response.reply).map((notice) => ({ id: id(), role: 'notice', ...notice }))
-        // A fresh preview (after expiry or a cart change) arrives as a new approval_request.
-        const fresh = events.filter((event) => event.type === 'approval_request')
-        const freshTurn = fresh.length
-          ? [{ id: id(), role: 'genie', turn: finishTurn(events.reduce(applyEvent, newTurn())) }]
-          : []
-        setMessages((list) => [...list, ...notices, ...freshTurn])
-        // The fresh turn holds the same event objects, so the new card is found by identity.
-        setActiveApproval(nextActiveApproval(null, events))
+        showResponse(response)
       } catch (error) {
         // The card stays: the server's approval is single use, so pressing again can never order twice.
         const text =
@@ -116,8 +125,33 @@ export default function useChat({ addressId = null } = {}) {
         setDeciding(null)
       }
     },
-    [token, conversationId, refreshCart],
+    [token, conversationId, refreshCart, showResponse],
   )
+
+  /**
+   * The cart's Review order button: the server previews the cart (no model) and its
+   * approval card appears here. Without a conversation yet, one is created first and
+   * kept, so later messages continue it.
+   */
+  const review = useCallback(async () => {
+    if (busy.current) return
+    busy.current = true
+    setDeciding('review')
+    try {
+      const { response } = await runReview({
+        conversationId,
+        create: () => conversationsApi.create(token),
+        review: (conversation) => chatApi.review(token, conversation, addressId),
+        adopt: setConversationId,
+      })
+      showResponse(response, { replyAsText: true })
+    } catch (error) {
+      setMessages((list) => [...list, { id: id(), role: 'notice', tone: 'error', text: reviewErrorMessage(error) }])
+    } finally {
+      busy.current = false
+      setDeciding(null)
+    }
+  }, [token, conversationId, addressId, showResponse])
 
   const approve = useCallback((acknowledgeWarnings) => decide('approve', acknowledgeWarnings), [decide])
   const decline = useCallback(() => decide('decline'), [decide])
@@ -130,5 +164,7 @@ export default function useChat({ addressId = null } = {}) {
     setActiveApproval(null)
   }, [])
 
-  return { messages, conversationId, running: running || deciding !== null, deciding, activeApproval, send, approve, decline, reset }
+  return {
+    messages, conversationId, running: running || deciding !== null, deciding, activeApproval, send, approve, decline, review, reset,
+  }
 }

@@ -194,3 +194,90 @@ def test_the_event_stream_carries_next_status_at(orders_env):
     assert [e["status"] for e in found][-1] == "DELIVERED" and found[-1]["next_status_at"] is None
     assert [at(e["next_status_at"]) - at(found[0]["created_at"]) for e in found[:-1]] == [
         timedelta(seconds=s) for s in (15, 35, 90, 150)]
+
+
+@pytest.mark.neon
+def test_the_list_never_returns_another_users_orders(orders_env):
+    rest, new_user, place, age = orders_env
+    alice, _ = new_user()
+    bob, _ = new_user()
+    alices, bobs = place(alice), place(bob)
+    assert [o["id"] for o in rest.get("/api/orders", headers=bearer(alice)).json()] == [alices]
+    assert [o["id"] for o in rest.get("/api/orders", headers=bearer(bob)).json()] == [bobs]
+    assert [o["id"] for o in rest.get("/api/orders", headers=bearer(bob), params={"active": "true"}).json()] == [bobs]
+
+
+@pytest.mark.neon
+def test_the_list_is_capped_at_20_newest_first(orders_env, chat_env):
+    """21 orders, inserted directly with a real confirmation each (placing 21 through the UI would be slow)."""
+    from backend.models import Dish, Restaurant
+    from backend.services import checkout
+
+    rest, new_user, place, _ = orders_env
+    _, settings, session_scope, *_ = chat_env
+    token, user_id = new_user()
+    newest = place(token)  # One real order, newest of all.
+    dish = eligible_dishes(session_scope)[0]
+    assert rest.post("/api/cart/items", headers=bearer(token), json={"dish_id": dish, "quantity": 1}).status_code == 200
+    now = datetime.now(timezone.utc)
+    with session_scope() as session:
+        restaurant = session.scalar(select(Restaurant).join(Dish, Dish.restaurant_id == Restaurant.id)
+                                    .where(Dish.id == dish))
+        for index in range(20):
+            preview = checkout.preview_order(session, token, settings, {})
+            session.add(Order(user_id=user_id, confirmation_id=preview.confirmation_id, restaurant_id=restaurant.id,
+                              restaurant_name=restaurant.name, address_snapshot={"city": "Bengaluru"},
+                              total_amount=preview.total, created_at=now - timedelta(days=1, minutes=index)))
+        session.commit()
+    listed = rest.get("/api/orders", headers=bearer(token)).json()
+    assert len(listed) == 20 and listed[0]["id"] == newest
+    placed = [at(o["placed_at"]) for o in listed]
+    assert placed == sorted(placed, reverse=True)
+    assert orders_api.LIST_LIMIT == 20
+
+
+@pytest.mark.neon
+def test_cancel_works_from_accepted(orders_env):
+    rest, new_user, place, age = orders_env
+    token, _ = new_user()
+    order = place(token)
+    age(order, 20)
+    response = rest.post(f"/api/orders/{order}/cancel", headers=bearer(token), json={"confirm": True})
+    assert response.status_code == 200, response.text
+    assert [h["status"] for h in response.json()["status_history"]] == ["PLACED", "ACCEPTED", "CANCELLED"]
+
+
+@pytest.mark.neon
+@pytest.mark.parametrize(("seconds", "status"), [(100, "OUT_FOR_DELIVERY"), (200, "DELIVERED")])
+def test_cancel_is_409_from_out_for_delivery_and_delivered(orders_env, seconds, status):
+    rest, new_user, place, age = orders_env
+    token, _ = new_user()
+    order = place(token)
+    age(order, seconds)
+    response = rest.post(f"/api/orders/{order}/cancel", headers=bearer(token), json={"confirm": True})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "ORDER_NOT_CANCELLABLE"
+    assert rest.get(f"/api/orders/{order}", headers=bearer(token)).json()["status"] == status
+
+
+@pytest.mark.neon
+def test_a_non_uuid_order_id_is_422(orders_env):
+    rest, new_user, _, _ = orders_env
+    token, _ = new_user()
+    assert rest.get("/api/orders/not-a-uuid", headers=bearer(token)).status_code == 422
+    assert rest.post("/api/orders/not-a-uuid/cancel", headers=bearer(token), json={"confirm": True}).status_code == 422
+    assert rest.get("/api/orders/not-a-uuid/events", headers=bearer(token)).status_code == 422
+
+
+def test_the_cancel_route_adds_no_tool_and_the_model_cannot_cancel():
+    """Offline. The REST cancel route is not a tool. MCP keeps its one existing cancel_order tool
+    (button-approved, one of the fixed tool names); the model's tool list never includes it."""
+    import asyncio
+
+    from backend.agent.tools import MODEL_TOOL_NAMES, NEVER_FOR_MODEL
+    from backend.config import Settings
+    from backend.mcp_server.server import create_mcp_server
+    from backend.tests.test_eval_mcp import EXPECTED_MCP_TOOLS
+
+    names = {tool.name for tool in asyncio.run(create_mcp_server(Settings(_env_file=None)).list_tools())}
+    assert names == EXPECTED_MCP_TOOLS and [n for n in names if "cancel" in n] == ["cancel_order"]
+    assert "cancel_order" in NEVER_FOR_MODEL and not [n for n in MODEL_TOOL_NAMES if "cancel" in n]

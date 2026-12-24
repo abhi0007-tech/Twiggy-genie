@@ -28,7 +28,7 @@ from backend.approval import flow
 from backend.api.profile import no_query_parameters
 from backend.auth import get_auth_settings, require_bearer_token, resolve_current_user
 from backend.config import Settings
-from backend.services import catalogue
+from backend.services import catalogue, conversations
 
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,10 @@ class ApproveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     acknowledge_warnings: bool = False
+
+
+class NewConversation(BaseModel):
+    conversation_id: UUID
 
 
 class ReviewRequest(BaseModel):
@@ -125,6 +129,23 @@ async def prepare_turn(data: ChatRequest, request: Request, token: str, settings
 def usage_of(recorder: TokenUsageRecorder) -> dict[str, int]:
     return {"input_tokens": recorder.input_tokens, "output_tokens": recorder.output_tokens,
             "model_calls": len(recorder.calls)}
+
+
+@router.post("/conversations", status_code=201, response_model=NewConversation)
+async def new_conversation(token: str = Depends(require_bearer_token),
+                           settings: Settings = Depends(get_auth_settings)) -> NewConversation:
+    """A new, empty conversation for the signed-in user. No model call and no messages.
+
+    Its id works with /api/chat, /api/chat/stream, /review, /approve and /decline.
+    Unlike a chat turn sent without a conversation_id, this does not reset the cart's
+    request limits.
+    """
+    def create():
+        with database.get_session_factory()() as session:
+            conversation_id = conversations.start_conversation(session, token, settings)
+            session.commit()
+            return conversation_id
+    return NewConversation(conversation_id=await run_in_threadpool(create))
 
 
 @router.post("/chat", response_model=ChatResponse)
