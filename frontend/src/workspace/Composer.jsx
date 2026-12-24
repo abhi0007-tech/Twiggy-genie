@@ -39,7 +39,7 @@ const Composer = forwardRef(function Composer({ value, onChange, onSend, sending
           }}
           placeholder="Tell Genie what you want to eat…"
           aria-describedby={note ? noteId : undefined}
-          className="max-h-40 min-h-11 flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] leading-6 placeholder:text-muted/80 focus:outline-none [field-sizing:content]"
+          className="max-h-40 min-h-11 flex-1 resize-none bg-transparent px-3 py-2.5 text-base leading-6 placeholder:text-muted focus:outline-none [field-sizing:content]"
         />
         <button
           type="submit"

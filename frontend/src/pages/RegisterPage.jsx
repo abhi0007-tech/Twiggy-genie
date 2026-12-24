@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ApiError } from '../api/client.js'
 import thali from '../assets/thali-hero.webp'
 import { useAuth } from '../auth/context.js'
+import usePageTitle from '../hooks/usePageTitle.js'
 import AuthShell, { AuthCard, TextLink } from '../components/AuthShell.jsx'
 import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -13,6 +14,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 // The backend's registration takes only email and password (8-128 characters);
 // it stores no name, so this form asks for none.
 export default function RegisterPage() {
+  usePageTitle('Create account')
   const { register } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

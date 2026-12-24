@@ -99,7 +99,7 @@ function CartItem({ item, disabled, pending, onSet, onRemove }) {
                 onClick={() => onSet(item.dish_id, item.quantity - 1)}
                 disabled={disabled || item.quantity <= 1}
                 aria-label={`Decrease ${item.name}`}
-                className="inline-flex size-9 items-center justify-center rounded-l-field text-lg font-semibold text-brand-strong hover:bg-brand-pale disabled:text-muted/50 disabled:hover:bg-transparent"
+                className="inline-flex size-9 items-center justify-center rounded-l-field pointer-coarse:size-11 text-lg font-semibold text-brand-strong hover:bg-brand-pale hover:text-brand-deep disabled:text-muted/50 disabled:hover:bg-transparent"
               >
                 −
               </button>
@@ -111,7 +111,7 @@ function CartItem({ item, disabled, pending, onSet, onRemove }) {
                 onClick={() => onSet(item.dish_id, item.quantity + 1)}
                 disabled={disabled}
                 aria-label={`Increase ${item.name}`}
-                className="inline-flex size-9 items-center justify-center rounded-r-field text-lg font-semibold text-brand-strong hover:bg-brand-pale disabled:text-muted/50 disabled:hover:bg-transparent"
+                className="inline-flex size-9 items-center justify-center rounded-r-field pointer-coarse:size-11 text-lg font-semibold text-brand-strong hover:bg-brand-pale hover:text-brand-deep disabled:text-muted/50 disabled:hover:bg-transparent"
               >
                 +
               </button>

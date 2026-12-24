@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/context.js'
 import CartPanel from '../cart/CartPanel.jsx'
 import { useCart } from '../cart/context.js'
@@ -11,11 +11,15 @@ import TrackingPanel, { OrderAnnouncer, OrderDoneBanner } from '../orders/Tracki
 import { isTerminal } from '../orders/tracking.js'
 import useOrderTracking from '../orders/useOrderTracking.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
+import BottomSheet from '../components/ui/BottomSheet.jsx'
+import useMediaQuery from '../hooks/useMediaQuery.js'
+import usePageTitle from '../hooks/usePageTitle.js'
 import useProfileData from '../profile/useProfileData.js'
 import SearchView from '../search/SearchView.jsx'
 import Composer from './Composer.jsx'
 import EmptyChat from './EmptyChat.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
+import { PHONE_QUERY, sheetButton } from './mobile.js'
 
 function Workspace({ profile, addresses }) {
   const cart = useCart()
@@ -34,6 +38,15 @@ function Workspace({ profile, addresses }) {
   const [searchRequest, setSearchRequest] = useState(null)
   const composer = useRef(null)
   const limits = requestLimits(cart.cart)
+  // Phones: the cart and tracking panel live in a bottom sheet opened from the header.
+  const isPhone = useMediaQuery(PHONE_QUERY)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const sheetOpener = useRef(null)
+  usePageTitle(view === 'search' ? 'Search' : 'Chat')
+
+  useEffect(() => {
+    if (!isPhone) setSheetOpen(false)
+  }, [isPhone])
 
   function openSearch(text) {
     setView('search')
@@ -51,6 +64,7 @@ function Workspace({ profile, addresses }) {
 
   function reviewOrder() {
     // The approval card appears in the chat, so show it.
+    setSheetOpen(false)
     setView('chat')
     chat.review()
   }
@@ -68,6 +82,21 @@ function Workspace({ profile, addresses }) {
   }
 
   const hasConversation = chat.messages.length > 0 || chat.conversationId !== null
+  const sheetState = sheetButton({ cart: cart.cart, order: tracked })
+  const panel = onItsWay ? (
+    <TrackingPanel key={tracked.id} tracking={tracking} />
+  ) : (
+    <>
+      {tracked ? <OrderDoneBanner tracking={tracking} /> : null}
+      <CartPanel
+        profile={profile}
+        locked={chat.running}
+        onReview={reviewOrder}
+        approvalPending={chat.activeApproval !== null}
+        reviewing={chat.deciding === 'review'}
+      />
+    </>
+  )
 
   return (
     <div className="flex h-dvh flex-col">
@@ -76,6 +105,7 @@ function Workspace({ profile, addresses }) {
         onNewChat={onNewChat}
         newChatDisabled={chat.running || (!hasConversation && draft === '')}
         onSearch={openSearch}
+        sheet={isPhone ? { state: sheetState, onOpen: () => setSheetOpen(true), buttonRef: sheetOpener } : null}
       />
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)] lg:grid-rows-1">
         <main className="flex min-h-0 flex-col" aria-label={view === 'search' ? 'Search' : 'Chat with Genie'}>
@@ -102,30 +132,31 @@ function Workspace({ profile, addresses }) {
             note={chat.running ? 'Genie is working on your last message…' : undefined}
           />
         </main>
-        <div className="flex max-h-[45dvh] min-h-0 flex-col border-t border-line lg:max-h-none lg:border-t-0 [&>aside]:flex-1">
-          {onItsWay ? (
-            <TrackingPanel key={tracked.id} tracking={tracking} />
-          ) : (
-            <>
-              {tracked ? <OrderDoneBanner tracking={tracking} /> : null}
-              <CartPanel
-                profile={profile}
-                locked={chat.running}
-                onReview={reviewOrder}
-                approvalPending={chat.activeApproval !== null}
-                reviewing={chat.deciding === 'review'}
-              />
-            </>
-          )}
-          <OrderAnnouncer order={tracked} />
-        </div>
+        {isPhone ? null : (
+          // A fixed height when stacked (tablets), so the chat above never jumps as the panel loads.
+          <div className="flex h-[45dvh] min-h-0 flex-col border-t border-line lg:h-auto lg:border-t-0 [&>aside]:flex-1">
+            {panel}
+          </div>
+        )}
       </div>
+      {isPhone ? (
+        <BottomSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          labelledBy={onItsWay ? 'tracking-title' : 'cart-title'}
+          closeLabel={`Close ${sheetState.sheet.toLowerCase()}`}
+        >
+          {sheetOpen ? panel : null}
+        </BottomSheet>
+      ) : null}
+      <OrderAnnouncer order={tracked} />
       <NewChatDialog open={confirmingNewChat} limits={limits} onCancel={() => setConfirmingNewChat(false)} onConfirm={startNewChat} />
     </div>
   )
 }
 
 export default function WorkspacePage() {
+  usePageTitle('Chat')
   const { token } = useAuth()
   const data = useProfileData(token)
   if (data.status === 'loading') return <PageLoading label="Loading your workspace" />

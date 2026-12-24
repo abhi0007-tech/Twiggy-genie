@@ -19,7 +19,7 @@ export default function AddressFields({ value, onChange, errors = {}, disabled =
           onChange={(event) => set({ city: event.target.value })}
           aria-invalid={errors.city ? true : undefined}
           aria-describedby={`${cityId}-hint${errors.city ? ` ${cityId}-error` : ''}`}
-          className={`min-h-11 w-full rounded-field border bg-white px-3 text-[15px] focus:border-brand-strong focus:outline-none ${errors.city ? 'border-danger' : 'border-line'}`}
+          className={`min-h-11 w-full rounded-field border bg-white px-3 text-base focus:border-brand-strong focus:outline-none ${errors.city ? 'border-danger' : 'border-line'}`}
         >
           <option value="">Choose a city</option>
           {CITIES.map((city) => (

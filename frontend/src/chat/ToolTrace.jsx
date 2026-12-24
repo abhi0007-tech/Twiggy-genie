@@ -31,7 +31,7 @@ export default function ToolTrace({ steps }) {
         return (
           <li key={step.id}>
             <details className="group rounded-field border border-line bg-surface text-sm">
-              <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 px-3 py-1.5 [&::-webkit-details-marker]:hidden">
+              <summary className="flex min-h-9 cursor-pointer pointer-coarse:min-h-11 list-none items-center gap-2 px-3 py-1.5 [&::-webkit-details-marker]:hidden">
                 <StatusMark status={step.status} />
                 <span className="font-medium">{toolLabel(step.name)}</span>
                 <code className="truncate text-xs text-muted">{step.name}</code>

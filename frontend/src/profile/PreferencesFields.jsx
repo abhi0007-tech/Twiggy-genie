@@ -109,7 +109,7 @@ export default function PreferencesFields({ value, onChange, errors = {}, disabl
                 onChange={() => toggleKnown(allergen.value)}
                 className="peer sr-only"
               />
-              <span className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-line bg-white px-4 text-sm transition-colors peer-checked:border-brand-strong peer-checked:bg-brand-pale peer-checked:font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-strong hover:border-brand-strong">
+              <span className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-white px-4 text-sm transition-colors peer-checked:border-brand-strong peer-checked:bg-brand-pale peer-checked:font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-strong hover:border-brand-strong">
                 {value.known.includes(allergen.value) ? (
                   <svg viewBox="0 0 16 16" className="size-3.5 text-brand-strong" aria-hidden="true">
                     <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -123,13 +123,13 @@ export default function PreferencesFields({ value, onChange, errors = {}, disabl
         {value.custom.length ? (
           <ul className="mt-3 flex flex-wrap gap-2" aria-label="Other allergies">
             {value.custom.map((allergen) => (
-              <li key={allergen} className="inline-flex min-h-10 items-center gap-1 rounded-full border border-brand-strong bg-brand-pale pl-4 pr-1 text-sm font-semibold">
+              <li key={allergen} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-brand-strong bg-brand-pale pl-4 pr-1 text-sm font-semibold">
                 {allergen}
                 <button
                   type="button"
                   onClick={() => set({ custom: value.custom.filter((item) => item !== allergen) })}
                   aria-label={`Remove ${allergen}`}
-                  className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-white hover:text-ink"
+                  className="inline-flex size-9 items-center justify-center rounded-full text-muted hover:bg-white pointer-coarse:size-11 hover:text-ink"
                 >
                   <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
                     <path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -155,7 +155,7 @@ export default function PreferencesFields({ value, onChange, errors = {}, disabl
                 }
               }}
               placeholder="Add another allergy (optional)"
-              className="min-h-11 w-full rounded-field border border-line bg-white px-3.5 text-[15px] placeholder:text-muted/80 focus:border-brand-strong focus:outline-none"
+              className="min-h-11 w-full rounded-field border border-line bg-white px-3.5 text-base placeholder:text-muted focus:border-brand-strong focus:outline-none"
             />
             <Button variant="secondary" onClick={addCustom} disabled={!cleanAllergen(customText)}>
               Add
@@ -184,7 +184,7 @@ export default function PreferencesFields({ value, onChange, errors = {}, disabl
             placeholder="No preference"
             aria-invalid={errors.default_budget ? true : undefined}
             aria-describedby={`${ids.budget}-hint${errors.default_budget ? ` ${ids.budget}-error` : ''}`}
-            className={`min-h-11 w-full rounded-field border bg-white pl-8 pr-3.5 text-[15px] placeholder:text-muted/80 focus:border-brand-strong focus:outline-none ${errors.default_budget ? 'border-danger' : 'border-line'}`}
+            className={`min-h-11 w-full rounded-field border bg-white pl-8 pr-3.5 text-base placeholder:text-muted focus:border-brand-strong focus:outline-none ${errors.default_budget ? 'border-danger' : 'border-line'}`}
           />
         </div>
         <p id={`${ids.budget}-hint`} className="mt-1.5 text-sm text-muted">

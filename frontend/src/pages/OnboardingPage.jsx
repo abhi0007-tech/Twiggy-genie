@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ApiError } from '../api/client.js'
 import { addressApi, profileApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
+import usePageTitle from '../hooks/usePageTitle.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
 import SimpleHeader from '../components/SimpleHeader.jsx'
 import Alert from '../components/ui/Alert.jsx'
@@ -100,6 +101,7 @@ function OnboardingForm({ token, profile, addresses }) {
 }
 
 export default function OnboardingPage() {
+  usePageTitle('Set up your profile')
   const { token, user } = useAuth()
   const navigate = useNavigate()
   const data = useProfileData(token)

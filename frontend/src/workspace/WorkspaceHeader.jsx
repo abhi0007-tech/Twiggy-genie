@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BrandLogo } from '../components/brand/Brand.jsx'
+import { BrandIcon, BrandLogo } from '../components/brand/Brand.jsx'
 import ProfileMenu from './ProfileMenu.jsx'
 
 function PinIcon() {
@@ -18,6 +18,50 @@ function SearchIcon() {
       <circle cx="11" cy="11" r="6.5" />
       <path d="m16 16 4 4" strokeLinecap="round" />
     </svg>
+  )
+}
+
+function BagIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+      <path d="M5 8h14l-1 12H6L5 8Z" strokeLinejoin="round" />
+      <path d="M9 10V6.5a3 3 0 0 1 6 0V10" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function OrderIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+      <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" strokeLinejoin="round" />
+      <circle cx="7" cy="17.5" r="1.6" />
+      <circle cx="17" cy="17.5" r="1.6" />
+    </svg>
+  )
+}
+
+/** Phones only: opens the cart, or the order tracking sheet while an order is on its way. */
+function SheetButton({ sheet }) {
+  const { state, onOpen, buttonRef } = sheet
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      onClick={onOpen}
+      aria-haspopup="dialog"
+      aria-label={state.label}
+      className="relative inline-flex size-11 items-center justify-center rounded-field border border-line bg-surface hover:border-brand-strong"
+    >
+      {state.kind === 'order' ? <OrderIcon /> : <BagIcon />}
+      {state.badge ? (
+        <span aria-hidden="true" className="absolute -right-1.5 -top-1.5 inline-flex min-w-5 items-center justify-center rounded-full bg-brand-strong px-1 text-xs font-bold leading-5 text-white">
+          {state.badge}
+        </span>
+      ) : null}
+      {state.kind === 'order' ? (
+        <span aria-hidden="true" className="absolute -right-1 -top-1 size-3 rounded-full border-2 border-canvas bg-success" />
+      ) : null}
+    </button>
   )
 }
 
@@ -46,7 +90,7 @@ function HeaderSearch({ onSearch }) {
           maxLength={200}
           onChange={(event) => setText(event.target.value)}
           placeholder="Search dishes or restaurants"
-          className="min-w-0 flex-1 bg-transparent text-[15px] placeholder:text-muted/80 focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-base placeholder:text-muted focus:outline-none"
         />
       </div>
     </form>
@@ -60,12 +104,16 @@ function HeaderSearch({ onSearch }) {
  * The backend has no "selected address" setting: carts and Genie use the
  * earliest saved address, so this shows that address and links to the profile
  * instead of offering a switch that would change nothing.
+ *
+ * On phones `sheet` adds the cart button, the address moves into the account
+ * menu, the logo becomes the icon and New chat keeps only its icon.
  */
-export default function WorkspaceHeader({ address, onNewChat, newChatDisabled, onSearch }) {
+export default function WorkspaceHeader({ address, onNewChat, newChatDisabled, onSearch, sheet = null }) {
   return (
-    <header className="flex items-center gap-3 border-b border-line px-4 py-3 sm:gap-4 sm:px-6">
-      <Link to="/" aria-label="Twiggy Genie home" className="shrink-0">
-        <BrandLogo className="h-8 w-auto sm:h-10" />
+    <header className="flex items-center gap-2 border-b border-line px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-4 sm:px-6">
+      <Link to="/" aria-label="Twiggy Genie home" className="inline-flex min-h-11 shrink-0 items-center">
+        <BrandIcon className="size-9 sm:hidden" />
+        <BrandLogo className="hidden h-10 w-auto sm:block" />
       </Link>
       <HeaderSearch onSearch={onSearch} />
       <div className="ml-auto flex items-center gap-2 sm:gap-3">
@@ -85,18 +133,19 @@ export default function WorkspaceHeader({ address, onNewChat, newChatDisabled, o
           <PinIcon />
           <span className="truncate text-sm font-medium">{address ? `${address.label} · ${address.city}` : 'Add an address'}</span>
         </Link>
+        {sheet ? <SheetButton sheet={sheet} /> : null}
         <button
           type="button"
           onClick={onNewChat}
           disabled={newChatDisabled}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-field bg-brand-strong px-3 font-semibold text-white hover:bg-brand-deep disabled:cursor-not-allowed disabled:bg-brand-strong/50 sm:px-4"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-field bg-brand-strong px-3 font-semibold text-white hover:bg-brand-deep disabled:cursor-not-allowed disabled:bg-brand-strong/50 sm:px-4"
         >
           <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
             <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
-          New chat
+          <span className="sr-only sm:not-sr-only">New chat</span>
         </button>
-        <ProfileMenu />
+        <ProfileMenu address={address} />
       </div>
     </header>
   )
