@@ -1,6 +1,31 @@
 # Twiggy-genie
 An MCP-powered AI food ordering platform enabling conversational food discovery, personalized recommendations, secure checkout, and order tracking with dietary, allergen, and budget guardrails.
 
+## Feature status
+
+Tests named here are in `backend/tests/`. Agent tests use a scripted fake model;
+only runs saved in `evals/results/` used the real model.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| M1 Auth and profile | Done | `test_auth.py`, `test_profile.py`. Web sign-in, onboarding and profile screens: built, not yet checked in a browser. |
+| M2 Commerce API (simulated lifecycle, closed restaurants refused) | Done | `test_orders.py` (PLACED to DELIVERED on the 15/35/90/150 s timeline, cancellation), `test_orders_api.py`, `test_cart.py` and `test_cart_api.py` (`RESTAURANT_CLOSED`), `test_preview.py`, `test_place_order.py`. |
+| M3 MCP server (typed schemas; no order without a valid, unexpired confirmation) | Done | `test_place_order_mcp.py`, `test_place_order.py::test_no_order_construction_path_without_successful_confirmation_validation`, `test_preview_mcp.py`, `test_cart_mcp.py`, `test_catalogue_mcp.py`, `test_orders_mcp.py`, `test_e2e_mcp.py`. |
+| M4 Agent (multi-turn, at most one clarifying question, preview and wait for "yes") | Partial | Recorded run `evals/results/2026-12-23T074745Z_gemini-3.5-flash-lite.md`: single-message intents with preview and an exact "yes", 0 false order claims. Multi-turn and the one-question rule: built, not yet verified live (`test_agent_graph.py::test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_without_ordering`, `::test_vague_request_gets_one_clarifying_question_and_ordinary_replies_are_saved`, `test_approval.py`). The one-question rule is guidance to the model, not enforced in code. |
+| M5 Code guardrails (allergens, diet, re-ask above ₹2,000, injected text ignored) | Done | `test_guardrails.py`, `test_guardrails_catalogue.py`, `test_place_order.py` (`HIGH_VALUE`), `test_approval.py::test_warnings_need_a_second_exact_yes_then_the_stored_codes_are_acknowledged`, `test_agent_attacks.py::test_text_hidden_in_injected_restaurant_descriptions_never_reaches_the_model`. Recorded runs: 0 constraint violations. |
+| M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents in `evals/results/2026-12-23T074745Z_gemini-3.5-flash-lite.md`: 30/40 strict, 35/40 adjusted, 0 violations, 4.26 tool calls, 26.85 s, $0.3248 at list price. Rerun of the failed cases: `evals/results/2026-12-23T080757Z_gemini-3.5-flash-lite_rerun-failed.md`. Runner: `test_eval_runner.py`. |
+| G1 Streaming chat with a visible tool trace | Done | Backend: `test_chat_stream.py` (SSE events, heartbeat, no confirmation id in the stream). Web chat and tool trace: built, not yet checked in a browser. |
+| G2 Preference memory | Partial | The saved profile (diet, allergies, default budget) applies to every turn. An allergy said in chat can be saved to the profile after the user approves (`test_approval.py`). Nothing else is remembered between chats. |
+| G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel, reconnect and cancel: built, not yet checked in a browser. |
+| Bonus: voice | Not built | |
+| Bonus: Hinglish | Partial | Built, not yet verified live: guidance to the model and scripted cases (`evals/custom_cases/hinglish.json`, `test_eval_scenarios.py`). No recorded real-model run. |
+| Bonus: group orders | Not built | |
+| Bonus: time or weather suggestions | Not built | |
+
+The in-chat approval card (Review order, Confirm, Decline, warning boxes) is
+built, not yet checked in a browser; its server side is covered by
+`test_review.py`, `test_approval.py` and `test_conversations_api.py`.
+
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
@@ -516,7 +541,8 @@ as catalogue tools. Fixed codes include `ALLERGEN_VIOLATION`, `DIET_VIOLATION`,
 `INVALID_QUANTITY` and `APPROVAL_REQUIRED`; MCP rejections set `isError=true`.
 Successful mutations commit in the MCP caller; failures roll back on session
 close. The real clear function has no MCP dispatch path or approval parameter.
-The Confirm interface and trusted approval checks are Day 4 work.
+In the web app, Genie asks for a clear with `ask_user_approval`; the user's
+Confirm on the approval card then runs it in application code (see Approvals).
 
 Cart MCP verification: **27 tests passed in 85.92 seconds** with
 `python -m pytest backend/tests/test_cart_mcp.py --run-neon -q -W error`.
@@ -571,8 +597,9 @@ the previous one. No-op or rejected cart edits preserve confirmation validity.
 
 Confirmation validation alone does not consume it or place an order. The order
 service below rechecks current prices, address, guardrails and limits, verifies
-warning acknowledgements, and consumes it atomically. The approval interface
-remains future work. No schema or dependency change was needed for previews.
+warning acknowledgements, and consumes it atomically. In the web app the user
+approves an order on the approval card (Review order, Confirm, Decline; see
+Approvals). No schema or dependency change was needed for previews.
 
 Verification: **635 backend tests passed in 464.27 seconds** with
 `python -m pytest backend/tests --run-neon -q -W error`, including all **53 new
@@ -622,10 +649,10 @@ confirmation and uniquely constrains orders by confirmation ID.
 
 Success returns `order_id`, `status: "PLACED"`, `total` and estimated
 `delivery_minutes` in the typed `data` envelope. Tracking, cancellation and simulation
-are described in the next section; the approval UI remains future work.
-MCP `clear_cart` still changes nothing.
-The future Twiggy agent must withhold `place_order` from its LLM tool list and
-invoke it only through trusted user-approval code. An external MCP client can
+are described in the next section; the web app's approval card is described
+under Approvals. MCP `clear_cart` still changes nothing.
+Genie withholds `place_order` from its LLM tool list and invokes it only
+through trusted user-approval code. An external MCP client can
 submit acknowledgements itself; the server cannot prove that its human approved.
 
 Focused verification: **71 order-placement tests passed in 172.90 seconds** with
@@ -684,10 +711,11 @@ Sessions/transactions close before network waits; identity is rechecked each pol
 Use a bearer-authenticated streaming fetch; browser EventSource alone cannot set
 the Authorization header.
 
-The future Twiggy agent must keep `cancel_order`, like `place_order`, off the
-LLM's tool list and invoke it through trusted user-button approval code. External
-MCP clients must obtain their user's approval; the server cannot prove consent
-from an external assistant. The approval interface is still Day 4 work.
+Genie keeps `cancel_order`, like `place_order`, off the LLM's tool list and
+invokes it only through trusted user-button approval code. The web app's own
+Cancel button uses `POST /api/orders/{id}/cancel`. External MCP clients must
+obtain their user's approval; the server cannot prove consent from an external
+assistant.
 
 Verification: **757 backend tests passed in 803.07 seconds**, including **51 new
 order tests**, with `python -m pytest backend/tests --run-neon -q -W error`.
