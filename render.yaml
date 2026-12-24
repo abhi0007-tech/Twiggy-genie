@@ -1,9 +1,11 @@
-# Repository-root deployment. Dashboard instructions: docs/RENDER.md.
+# Repository-root deployment. Steps and variables: README.md, "Deploying".
 services:
   - type: web
     name: twiggy-genie
     runtime: python
     plan: starter
+    # Same region as the Neon database (AWS Singapore). Fixed when the service is created.
+    region: singapore
     autoDeployTrigger: "off"
     buildCommand: python -m pip install -r backend/requirements.txt
     startCommand: python -m uvicorn backend.main:app --host 0.0.0.0 --port $PORT
@@ -15,11 +17,37 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: LLM_PROVIDER
+        value: google_genai
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: LLM_API_KEY
+        sync: false
       - key: MCP_SERVER_URL
         sync: false
       - key: MCP_ALLOWED_HOSTS
         sync: false
+      # No browser calls /mcp; Genie and MCP clients send no Origin header.
       - key: MCP_ALLOWED_ORIGINS
-        sync: false
+        value: "[]"
       - key: FRONTEND_URL
         sync: false
+
+  # The React app, built once and served as static files.
+  - type: web
+    name: twiggy-genie-web
+    runtime: static
+    autoDeployTrigger: "off"
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: frontend/dist
+    # The app uses browser routes (/login, /profile, ...): serve index.html for every path.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      # Read at build time and copied into the bundle: the backend's public URL, no trailing slash.
+      - key: VITE_API_BASE_URL
+        sync: false
+      - key: NODE_VERSION
+        value: "22.12.0"
