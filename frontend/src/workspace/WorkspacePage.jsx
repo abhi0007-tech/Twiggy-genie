@@ -3,38 +3,96 @@ import { useAuth } from '../auth/context.js'
 import CartPanel from '../cart/CartPanel.jsx'
 import { useCart } from '../cart/context.js'
 import CartProvider from '../cart/CartProvider.jsx'
+import { requestLimits } from '../cart/limits.js'
+import ChatThread from '../chat/ChatThread.jsx'
+import NewChatDialog from '../chat/NewChatDialog.jsx'
+import useChat from '../chat/useChat.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
 import useProfileData from '../profile/useProfileData.js'
+import SearchView from '../search/SearchView.jsx'
 import Composer from './Composer.jsx'
 import EmptyChat from './EmptyChat.jsx'
 import WorkspaceHeader from './WorkspaceHeader.jsx'
 
 function Workspace({ profile, addresses }) {
   const cart = useCart()
+  const chat = useChat()
   const [draft, setDraft] = useState('')
+  const [confirmingNewChat, setConfirmingNewChat] = useState(false)
+  // 'chat' or 'search'. Both stay mounted, so switching never loses the chat or the results.
+  const [view, setView] = useState('chat')
+  const [searchRequest, setSearchRequest] = useState(null)
   const composer = useRef(null)
   // The backend uses the cart's address; before a cart exists, the earliest saved one.
   const address = addresses.find((item) => item.id === cart.cart?.address_id) ?? addresses[0] ?? null
+  const limits = requestLimits(cart.cart)
 
-  function pickStarter(text) {
-    setDraft(text)
+  function openSearch(text) {
+    setView('search')
+    // A new object each time, so the same words can be searched again.
+    if (text) setSearchRequest({ text })
+  }
+
+  async function send(text) {
+    setView('chat')
+    setDraft('')
+    const ok = await chat.send(text)
+    // Never resent automatically: on failure the text goes back in the box to send again by hand.
+    if (!ok) setDraft((current) => current || text)
+  }
+
+  function startNewChat() {
+    setConfirmingNewChat(false)
+    chat.reset()
+    setDraft('')
     composer.current?.focus()
   }
 
+  function onNewChat() {
+    if (limits.length) setConfirmingNewChat(true)
+    else startNewChat()
+  }
+
+  const hasConversation = chat.messages.length > 0 || chat.conversationId !== null
+
   return (
     <div className="flex h-dvh flex-col">
-      <WorkspaceHeader address={address} onNewChat={() => setDraft('')} newChatDisabled={draft === ''} />
+      <WorkspaceHeader
+        address={address}
+        onNewChat={onNewChat}
+        newChatDisabled={chat.running || (!hasConversation && draft === '')}
+        onSearch={openSearch}
+      />
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)] lg:grid-rows-1">
-        <main className="flex min-h-0 flex-col" aria-label="Chat with Genie">
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <EmptyChat profile={profile} onStarter={pickStarter} />
+        <main className="flex min-h-0 flex-col" aria-label={view === 'search' ? 'Search' : 'Chat with Genie'}>
+          <div className="min-h-0 flex-1 overflow-y-auto" hidden={view !== 'search'}>
+            <SearchView request={searchRequest} onBack={() => setView('chat')} locked={chat.running} />
           </div>
-          <Composer ref={composer} value={draft} onChange={setDraft} note="Sending messages to Genie is connected in the next step." />
+          <div className="min-h-0 flex-1 overflow-y-auto" hidden={view !== 'chat'}>
+            {chat.messages.length ? (
+              <ChatThread
+                messages={chat.messages}
+                running={chat.running}
+                approval={{ active: chat.activeApproval, deciding: chat.deciding, onConfirm: chat.approve, onDecline: chat.decline }}
+              />
+            ) : (
+              <EmptyChat profile={profile} onStarter={send} disabled={chat.running} />
+            )}
+          </div>
+          <Composer
+            ref={composer}
+            value={draft}
+            onChange={setDraft}
+            onSend={send}
+            sending={chat.running}
+            note={chat.running ? 'Genie is working on your last message…' : undefined}
+          />
         </main>
         <div className="flex max-h-[45dvh] min-h-0 border-t border-line lg:max-h-none lg:border-t-0 [&>aside]:flex-1">
-          <CartPanel profile={profile} />
+          <CartPanel profile={profile} locked={chat.running} />
         </div>
       </div>
+      <NewChatDialog open={confirmingNewChat} limits={limits} onCancel={() => setConfirmingNewChat(false)} onConfirm={startNewChat} />
     </div>
   )
 }

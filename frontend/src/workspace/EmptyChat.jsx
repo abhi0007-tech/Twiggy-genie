@@ -44,7 +44,7 @@ function ProfileChips({ profile }) {
   )
 }
 
-export default function EmptyChat({ profile, onStarter }) {
+export default function EmptyChat({ profile, onStarter, disabled = false }) {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col items-center px-4 py-10 text-center sm:px-6 lg:py-14">
       <BrandIcon className="size-16 sm:size-20" />
@@ -67,7 +67,8 @@ export default function EmptyChat({ profile, onStarter }) {
             <button
               type="button"
               onClick={() => onStarter(starter.text)}
-              className="group flex h-full w-full flex-col overflow-hidden rounded-card border border-line bg-surface p-3 text-left transition-colors hover:border-brand-strong"
+              disabled={disabled}
+              className="group disabled:cursor-not-allowed disabled:opacity-60  flex h-full w-full flex-col overflow-hidden rounded-card border border-line bg-surface p-3 text-left transition-colors hover:border-brand-strong"
             >
               <span className="relative block">
                 <img src={starter.photo} alt="" className="aspect-[16/9] w-full rounded-field object-cover" />

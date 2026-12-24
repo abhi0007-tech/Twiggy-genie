@@ -7,6 +7,7 @@ import Button from '../components/ui/Button.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
 import { minutes, rupees } from '../format.js'
 import { useCart } from './context.js'
+import { requestLimits } from './limits.js'
 import useRestaurantName from './useRestaurantName.js'
 
 const SAFETY_REASONS = {
@@ -33,10 +34,8 @@ function Chip({ tone = 'hard', children }) {
 
 /** Limits that apply to this cart: hard ones solid, the soft preferred budget dashed. */
 function Limits({ cart, profile }) {
-  const hard = []
+  const hard = requestLimits(cart)
   const soft = []
-  if (cart.budget_limit !== null && cart.budget_source === 'request') hard.push(`Max ${rupees(cart.budget_limit)}`)
-  if (cart.eta_limit_minutes !== null) hard.push(`Max ${cart.eta_limit_minutes} min`)
   const diet = DIETS.find((item) => item.value === profile?.diet)
   if (diet) hard.push(diet.label)
   for (const allergen of profile?.allergens ?? []) {
@@ -165,13 +164,14 @@ function NeedsProfile({ missing }) {
 }
 
 /** The right-hand panel: the server's cart, its limits and the order total. */
-export default function CartPanel({ profile }) {
+/** `locked` (Genie is working on a turn) disables the cart buttons so two changes never race. */
+export default function CartPanel({ profile, locked = false }) {
   const { token } = useAuth()
   const cart = useCart()
   const view = cart.cart
   const restaurantName = useRestaurantName(token, view?.restaurant_id, view?.address_id)
   const items = view?.items ?? []
-  const disabled = cart.pending !== null
+  const disabled = cart.pending !== null || locked
 
   return (
     <aside aria-labelledby="cart-title" className="flex min-h-0 flex-col bg-surface/60 lg:border-l lg:border-line">
