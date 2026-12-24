@@ -79,8 +79,23 @@ export const chatApi = {
       token,
       body: { acknowledge_warnings: acknowledgeWarnings },
     }),
+  /**
+   * POST /api/chat/{id}/review: the Review order button. The server previews the
+   * current cart (no model) and stores it as the pending approval.
+   */
+  review: (token, conversationId, addressId = null) =>
+    request(`/api/chat/${path(conversationId)}/review`, {
+      method: 'POST',
+      token,
+      body: addressId ? { address_id: addressId } : {},
+    }),
   /** POST /api/chat/{id}/decline */
   decline: (token, conversationId) => request(`/api/chat/${path(conversationId)}/decline`, { method: 'POST', token }),
+}
+
+export const conversationsApi = {
+  /** POST /api/conversations: a new, empty conversation (201 {conversation_id}). */
+  create: (token) => request('/api/conversations', { method: 'POST', token }),
 }
 
 export const ordersApi = {

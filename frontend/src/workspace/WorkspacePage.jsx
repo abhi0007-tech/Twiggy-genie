@@ -42,6 +42,12 @@ function Workspace({ profile, addresses }) {
     if (!ok) setDraft((current) => current || text)
   }
 
+  function reviewOrder() {
+    // The approval card appears in the chat, so show it.
+    setView('chat')
+    chat.review()
+  }
+
   function startNewChat() {
     setConfirmingNewChat(false)
     chat.reset()
@@ -90,7 +96,13 @@ function Workspace({ profile, addresses }) {
           />
         </main>
         <div className="flex max-h-[45dvh] min-h-0 border-t border-line lg:max-h-none lg:border-t-0 [&>aside]:flex-1">
-          <CartPanel profile={profile} locked={chat.running} />
+          <CartPanel
+            profile={profile}
+            locked={chat.running}
+            onReview={reviewOrder}
+            approvalPending={chat.activeApproval !== null}
+            reviewing={chat.deciding === 'review'}
+          />
         </div>
       </div>
       <NewChatDialog open={confirmingNewChat} limits={limits} onCancel={() => setConfirmingNewChat(false)} onConfirm={startNewChat} />

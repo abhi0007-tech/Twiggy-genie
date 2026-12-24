@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import Button from '../components/ui/Button.jsx'
 import { minutes, rupees } from '../format.js'
-import { cardStatus, countdown } from './approval.js'
+import { cardStatus, countdown, orderCardLines } from './approval.js'
 
 const TITLES = {
   place_order: 'Review your order',
@@ -66,6 +66,16 @@ export default function ApprovalCard({ event, active, deciding, onConfirm, onDec
 
       {isOrder ? (
         <>
+          {orderCardLines(event).length ? (
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              {orderCardLines(event).map((line) => (
+                <div key={line.label} className="contents">
+                  <dt className="font-semibold text-muted">{line.label}</dt>
+                  <dd className="min-w-0 break-words">{line.text}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
           <ul className="mt-3 divide-y divide-line" aria-label="Items">
             {(event.items ?? []).map((item, index) => (
               <li key={`${item.name}-${index}`} className="flex justify-between gap-3 py-2 text-[15px]">

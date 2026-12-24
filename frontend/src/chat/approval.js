@@ -46,6 +46,48 @@ export function cardStatus({ expiresAt, now, pending, needsAcknowledgement, ackn
   }
 }
 
+/** "Home, 12 MG Road, Bengaluru": the parts the server sent, empty ones left out. */
+export function addressText(address) {
+  if (!address || typeof address !== 'object') return null
+  const parts = [address.label, address.address_line, address.city].filter((part) => typeof part === 'string' && part.trim())
+  return parts.length ? parts.join(', ') : null
+}
+
+const SOURCES = { request: 'set in this chat', profile: 'your saved budget' }
+
+/**
+ * The order card's extra lines (restaurant, address, limits) as {label, text}.
+ * A null or missing field is left out.
+ */
+export function orderCardLines(event) {
+  const lines = []
+  if (event?.restaurant_name) lines.push({ label: 'From', text: event.restaurant_name })
+  const address = addressText(event?.address)
+  if (address) lines.push({ label: 'Deliver to', text: address })
+  const limits = event?.limits ?? {}
+  if (limits.budget_limit !== null && limits.budget_limit !== undefined) {
+    const source = SOURCES[limits.budget_source]
+    lines.push({ label: 'Budget limit', text: `${rupees(limits.budget_limit)}${source ? ` (${source})` : ''}` })
+  }
+  if (limits.eta_limit_minutes !== null && limits.eta_limit_minutes !== undefined) {
+    const source = SOURCES[limits.eta_source]
+    lines.push({ label: 'Delivery limit', text: `${limits.eta_limit_minutes} min${source ? ` (${source})` : ''}` })
+  }
+  return lines
+}
+
+/** "Order placed from Spice Route: 2 × Paneer Tikka. Total ₹480. Delivering to Home, Bengaluru. Order 3f2a9c1e." */
+export function orderPlacedText(event) {
+  const items = (event.items ?? []).map((item) => `${item.quantity} × ${item.name}`).join(', ')
+  const address = addressText(event.address)
+  return [
+    `Order placed${event.restaurant_name ? ` from ${event.restaurant_name}` : ''}${items ? `: ${items}` : ''}.`,
+    `Total ${rupees(event.total)}.`,
+    address ? `Delivering to ${address}.` : null,
+    `Order ${shortId(event.order_id)}.`,
+  ].filter(Boolean).join(' ')
+}
+
 /** "4:05" */
 export function countdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -73,7 +115,7 @@ export function resultMessages(events, reply) {
   for (const event of events) {
     switch (event.type) {
       case 'order_placed':
-        messages.push({ tone: 'success', text: `Order placed. Order ${shortId(event.order_id)}, total ${rupees(event.total)}. Tracking comes next.` })
+        messages.push({ tone: 'success', text: orderPlacedText(event) })
         break
       case 'declined':
         messages.push({ tone: 'info', text: event.action === 'place_order' ? 'Okay, nothing was ordered.' : 'Okay, nothing was changed.' })
