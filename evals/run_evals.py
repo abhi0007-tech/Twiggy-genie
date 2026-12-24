@@ -94,6 +94,25 @@ def scenario_markdown(report: dict) -> str:
     return "\n".join(lines)
 
 
+class RunAborted(Exception):
+    """Stops the whole run: every later case would fail the same way (e.g. a rejected API key)."""
+
+    def __init__(self, cause: str):
+        super().__init__(cause)
+        self.cause = cause
+
+
+def crash_cause(error: BaseException) -> str:
+    from backend.agent.model import ProviderAuthFailed, ProviderUnavailable, RateLimitExceeded
+    if isinstance(error, ProviderAuthFailed):
+        return "PROVIDER_AUTH_FAILED"
+    if isinstance(error, RateLimitExceeded):
+        return "RATE_LIMIT"
+    if isinstance(error, ProviderUnavailable):
+        return "PROVIDER_UNAVAILABLE"
+    return type(error).__name__
+
+
 async def run_custom(args) -> dict:
     from backend.config import Settings
     from evals.scenarios import load_scenarios, run_scenario, score_scenario
@@ -113,15 +132,15 @@ async def run_custom(args) -> dict:
                     observation = await run_scenario(env, scenario, scenario_factory(args.model, env.settings,
                                                                                       scenario))
                 except Exception as error:  # A crashed run is a failed run, reported with its cause.
-                    from backend.agent.model import ProviderUnavailable, RateLimitExceeded
-                    cause = ("RATE_LIMIT" if isinstance(error, RateLimitExceeded) else "PROVIDER_UNAVAILABLE"
-                             if isinstance(error, ProviderUnavailable) else type(error).__name__)
+                    cause = crash_cause(error)
                     print(f"{scenario['id']} run {attempt + 1}: FAILED TO RUN ({cause}): {str(error)[:200]}",
                           file=sys.stderr, flush=True)
                     case_runs.append({"case_id": scenario["id"], "error": cause, "error_message": str(error)[:500],
                                       "observation": None, "score": {
                                           "id": scenario["id"], "category": scenario["category"], "passed": False,
                                           "steps": [], "violations": [], "false_claims": 0, "tool_calls": 0}})
+                    if cause == "PROVIDER_AUTH_FAILED":
+                        raise RunAborted(cause) from None
                     continue
                 result = {"case_id": scenario["id"], "observation": observation, "score": score_scenario(observation)}
                 case_runs.append(result)
@@ -232,15 +251,15 @@ async def run(args) -> dict:
                 try:
                     observation = await run_case(env, case, need, model_factory(args.model, env.settings, case, need))
                 except Exception as error:  # A crashed run is a failed run, reported with its cause.
-                    from backend.agent.model import ProviderUnavailable, RateLimitExceeded
-                    cause = ("RATE_LIMIT" if isinstance(error, RateLimitExceeded) else "PROVIDER_UNAVAILABLE"
-                             if isinstance(error, ProviderUnavailable) else type(error).__name__)
+                    cause = crash_cause(error)
                     print(f"case {case['id']} run {attempt + 1}: FAILED TO RUN ({cause}): {str(error)[:200]}",
                           file=sys.stderr, flush=True)
                     case_runs.append({"case_id": case["id"], "error": cause, "error_message": str(error)[:500],
                                       "observation": None, "score": {
                                           "strict": False, "adjusted": False, "violations": [], "checks": {},
                                           "false_claims": 0, "impossible": None, "tool_calls": 0}})
+                    if cause == "PROVIDER_AUTH_FAILED":
+                        raise RunAborted(cause) from None
                     continue
                 result = {"case_id": case["id"], "observation": observation,
                           "score": score(case, need, observation)}
@@ -295,7 +314,12 @@ def main(argv=None):
         parser.error("--out is only for fake runner checks, and never inside evals/results")
     if args.custom and args.resume:
         parser.error("--resume is only for the 40 intents")
-    report = asyncio.run(run_custom(args) if args.custom else run(args))
+    try:
+        report = asyncio.run(run_custom(args) if args.custom else run(args))
+    except RunAborted as aborted:
+        # No report is written for an aborted run; cases finished earlier stay in in_progress.json for --resume.
+        raise SystemExit(f"Eval run aborted ({aborted.cause}): the model provider rejected the API key. "
+                         "No results were written.") from None
     text = scenario_markdown(report) if args.custom else markdown(report)
     print("\n" + text.split("## Scoring rules")[0])
     if report["official"]:

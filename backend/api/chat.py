@@ -13,7 +13,8 @@ from starlette.concurrency import run_in_threadpool
 
 from backend import database
 from backend.agent.graph import ChatUser, run_turn
-from backend.agent.model import LLMConfigurationError, ProviderUnavailable, RateLimitExceeded, TokenUsageRecorder, build_chat_model
+from backend.agent.model import (LLMConfigurationError, ProviderAuthFailed, ProviderUnavailable, RateLimitExceeded,
+                                 TokenUsageRecorder, build_chat_model)
 from backend.agent.tools import GenieTools
 from backend.approval import flow
 from backend.api.profile import no_query_parameters
@@ -23,6 +24,8 @@ from backend.config import Settings
 
 router = APIRouter(prefix="/api", tags=["chat"], dependencies=[Depends(no_query_parameters)])
 MAX_MESSAGE_CHARS = 2000
+# Fixed text: the provider's own error message is never passed on, so no key text can leak.
+LLM_AUTH_FAILED = {"code": "LLM_AUTH_FAILED", "message": "Genie's model key was rejected. Try again later."}
 
 
 class ChatRequest(BaseModel):
@@ -93,6 +96,8 @@ async def chat(data: ChatRequest, request: Request, token: str = Depends(require
         raise HTTPException(status_code=503, detail={"code": "LLM_RATE_LIMITED", "message": str(error)}) from None
     except ProviderUnavailable as error:
         raise HTTPException(status_code=503, detail={"code": "LLM_UNAVAILABLE", "message": str(error)}) from None
+    except ProviderAuthFailed:
+        raise HTTPException(status_code=503, detail=LLM_AUTH_FAILED) from None
     final = events[-1]
     return ChatResponse(conversation_id=final["conversation_id"], reply=final["content"], events=events,
                         usage={"input_tokens": recorder.input_tokens, "output_tokens": recorder.output_tokens,
@@ -105,10 +110,13 @@ async def approve(conversation_id: UUID, request: Request, data: ApproveRequest 
                   settings: Settings = Depends(get_auth_settings)) -> ChatResponse:
     """The Confirm button: runs the conversation's stored pending approval, nothing else."""
     user = await authenticate(token, settings)
-    reply, events = await flow.approve(user, conversation_id, settings=settings,
-                                       connect=connector(request.app, settings),
-                                       acknowledge=(data or ApproveRequest()).acknowledge_warnings)
-    await flow.save_exchange(user, conversation_id, settings, "(pressed Confirm)", reply)
+    try:  # No model call happens here today; this keeps a rejected key handled if one is added.
+        reply, events = await flow.approve(user, conversation_id, settings=settings,
+                                           connect=connector(request.app, settings),
+                                           acknowledge=(data or ApproveRequest()).acknowledge_warnings)
+        await flow.save_exchange(user, conversation_id, settings, "(pressed Confirm)", reply)
+    except ProviderAuthFailed:
+        raise HTTPException(status_code=503, detail=LLM_AUTH_FAILED) from None
     return ChatResponse(conversation_id=conversation_id, reply=reply, events=events)
 
 
@@ -117,6 +125,9 @@ async def decline(conversation_id: UUID, token: str = Depends(require_bearer_tok
                   settings: Settings = Depends(get_auth_settings)) -> ChatResponse:
     """The Decline button: drops the stored pending approval."""
     user = await authenticate(token, settings)
-    reply, events = await flow.decline(user, conversation_id, settings=settings)
-    await flow.save_exchange(user, conversation_id, settings, "(pressed Decline)", reply)
+    try:  # No model call happens here today; this keeps a rejected key handled if one is added.
+        reply, events = await flow.decline(user, conversation_id, settings=settings)
+        await flow.save_exchange(user, conversation_id, settings, "(pressed Decline)", reply)
+    except ProviderAuthFailed:
+        raise HTTPException(status_code=503, detail=LLM_AUTH_FAILED) from None
     return ChatResponse(conversation_id=conversation_id, reply=reply, events=events)

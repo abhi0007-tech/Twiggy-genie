@@ -16,6 +16,7 @@ from backend.api.profile import router as profile_router
 from backend.auth import signing_key
 from backend.config import Settings
 from backend.database import get_database_url
+from backend.errors import InternalErrorMiddleware
 from backend.mcp_server.server import create_mcp_server
 from backend.services.catalogue import CatalogueError
 
@@ -36,6 +37,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
     app.state.settings = settings
+    # Added first, so it sits inside CORS: its JSON 500 still carries CORS headers.
+    app.add_middleware(InternalErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.frontend_origins,

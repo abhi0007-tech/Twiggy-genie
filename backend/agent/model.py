@@ -48,6 +48,17 @@ class ProviderUnavailable(RuntimeError):
         self.attempts = attempts
 
 
+class ProviderAuthFailed(RuntimeError):
+    """The provider rejected the API key (HTTP 401 or 403). Never retried.
+
+    The message is fixed: it never carries the provider's error text, so no key
+    fragment can reach a response, a log or an eval report.
+    """
+
+    def __init__(self):
+        super().__init__("The model provider rejected the API key (HTTP 401/403).")
+
+
 @dataclass(frozen=True)
 class TokenUsage:
     model: str | None
@@ -138,6 +149,17 @@ def is_rate_limit(error: BaseException) -> bool:
     return False
 
 
+def is_auth_failure(error: BaseException) -> bool:
+    """The provider refused the credentials (HTTP 401 UNAUTHENTICATED or 403 PERMISSION_DENIED)."""
+    current: BaseException | None = error
+    while current is not None:
+        head = str(current)[:40]
+        if _status(current) in (401, 403) or "UNAUTHENTICATED" in head or "PERMISSION_DENIED" in head:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def is_unavailable(error: BaseException) -> bool:
     """A temporary provider overload (HTTP 503 UNAVAILABLE): safe to retry after a wait."""
     current: BaseException | None = error
@@ -160,13 +182,17 @@ async def invoke_with_retry(call: Callable[[], Awaitable[Any]], *, attempts: int
 
     Temporary means a rate limit (429) or a provider overload (503 UNAVAILABLE).
     After `attempts` failed tries, raise RateLimitExceeded or ProviderUnavailable with
-    a clear message. Other errors are raised immediately.
+    a clear message. A rejected key (401/403) raises ProviderAuthFailed at once, with
+    no retry and no provider text. Other errors are raised immediately.
     """
     retry_after = None
     for attempt in range(1, attempts + 1):
         try:
             return await call()
         except Exception as error:
+            if is_auth_failure(error):
+                logger.warning("LLM call rejected: the provider refused the API key (HTTP 401/403).")
+                raise ProviderAuthFailed() from None
             limited = is_rate_limit(error)
             if not limited and not is_unavailable(error):
                 raise
