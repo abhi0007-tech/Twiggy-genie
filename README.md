@@ -1233,6 +1233,16 @@ Open <http://localhost:5173>. The development server uses a fixed port so it
 matches the backend CORS configuration. Tailwind CSS uses `@tailwindcss/vite`
 and the CSS import in `src/index.css`; no separate PostCSS configuration is needed.
 
+### Known limitations
+
+- Chat history is not restored after a reload. A pending approval stays on the
+  server until it expires, but the card is not shown again.
+- Request limits set in chat (budget, delivery time) stay on the cart after a
+  reload. After a reload the next chat message starts a new chat, as New chat
+  does, and that removes them.
+- The header shows the earliest saved address. There is no address switcher.
+- Chat streams whole messages and tool steps as they happen, not token by token.
+
 ## Verification
 
 From the repository root:
