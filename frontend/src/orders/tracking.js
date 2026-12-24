@@ -1,8 +1,9 @@
 // Order tracking state. Pure: no React, no network. The server decides every status
 // (backend/simulator/orders.py); nothing here advances an order on a client timer.
+import { plainMessage } from '../api/messages.js'
 
 export const STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
-export const TERMINAL = new Set(['DELIVERED', 'CANCELLED'])
+const TERMINAL = new Set(['DELIVERED', 'CANCELLED'])
 const CANCELLABLE = new Set(['PLACED', 'ACCEPTED'])
 
 export const STEP_LABELS = {
@@ -71,7 +72,8 @@ export function stepStates(order) {
     else state = 'upcoming'
     return { status, label: STEP_LABELS[status], state, at: at[status] ?? null }
   })
-  return { steps, cancelled, cancelledAt: at.CANCELLED ?? null }
+  // A status this page doesn't know yet: every stage shows as not reached, with a note.
+  return { steps, cancelled, cancelledAt: at.CANCELLED ?? null, known: cancelled || current !== -1 }
 }
 
 /** Whole seconds from `now` (ms) until `iso`, never below 0; null when there is no time. */
@@ -97,7 +99,7 @@ export function cancelErrorMessage(error) {
   if (error?.code === 'ORDER_NOT_FOUND') return "This order can't be found."
   if (error?.code === 'NETWORK_ERROR') return "Couldn't reach Twiggy Genie, so it's not certain the order was cancelled. The status below is refreshed."
   if (error?.status === 401) return 'Your session has ended. Please sign in again.'
-  return error?.message || 'The order could not be cancelled. Please try again.'
+  return plainMessage(error, 'The order could not be cancelled. Please try again.')
 }
 
 /** GET /api/orders?active=true is newest first: the order to show after a reload. */

@@ -1,5 +1,6 @@
 // Plain words for a failed chat turn. Codes come from backend/api/chat.py and the
 // shared error handlers; nothing is retried automatically.
+import { ERROR_MESSAGES } from '../api/messages.js'
 
 const MESSAGES = {
   LLM_UNAVAILABLE: "Genie's AI service is overloaded right now, so that reply wasn't finished. Check your cart, then try again in a minute.",
@@ -14,6 +15,7 @@ const MESSAGES = {
 
 export function chatErrorMessage(error) {
   if (error?.code && MESSAGES[error.code]) return MESSAGES[error.code]
+  if (error?.code && ERROR_MESSAGES[error.code]) return ERROR_MESSAGES[error.code]
   if (error?.status === 401) return 'Your session has ended. Please sign in again.'
   if (error?.status >= 500) return 'Genie hit a problem with that message. Check your cart, then try again.'
   return 'Genie could not handle that message. Please try again.'

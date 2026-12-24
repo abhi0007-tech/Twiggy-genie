@@ -28,13 +28,6 @@ export const ALLERGENS = [
   { value: 'fish', label: 'Fish (matched by dish name)' },
 ]
 
-/** backend/schemas/orders.py `OrderStatus`; the five tracking stages, in order. */
-export const ORDER_STAGES = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
-export const TERMINAL_STATUSES = ['DELIVERED', 'CANCELLED']
-
-/** backend/schemas/checkout.py `PreviewWarning`. */
-export const PREVIEW_WARNINGS = ['OVER_DEFAULT_BUDGET', 'HIGH_VALUE', 'ALLERGEN_UNVERIFIED']
-
 /**
  * @typedef {{id: string, email: string|null}} User
  * @typedef {{access_token: string, token_type: 'bearer', expires_in: number, user: User}} AuthTokens
@@ -53,5 +46,6 @@ export const PREVIEW_WARNINGS = ['OVER_DEFAULT_BUDGET', 'HIGH_VALUE', 'ALLERGEN_
  *   spice_max?: number, max_delivery_minutes?: number, limit?: number, address_id?: string}} SearchFilters
  * @typedef {{type: string, [key: string]: any}} ChatEvent
  * @typedef {{conversation_id: string, reply: string, events: ChatEvent[], usage: Record<string, number>}} ChatResponse
- * @typedef {{id: string, status: string, created_at: string, order_id: string, estimated_delivery_at: string}} OrderStatusEvent
+ * @typedef {{id: string, status: string, created_at: string, order_id: string, estimated_delivery_at: string,
+ *   next_status_at: string|null}} OrderStatusEvent
  */

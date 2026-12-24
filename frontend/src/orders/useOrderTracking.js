@@ -40,13 +40,16 @@ export default function useOrderTracking({ placed = null } = {}) {
         onOrder: (next) => setOrder((current) => newerOrder(current, next)),
         onPhase: (next) => setPhase(next),
         signal: controller.signal,
-      }).then((reason) => {
-        if (following.current !== controller) return
-        following.current = null
-        if (reason === 'terminal') setPhase('ended')
-        else if (reason === 'gave-up' || reason === 'not-found') setPhase('stalled')
-        // 'unauthorized': the session is already cleared; 'aborted': replaced or unmounted.
       })
+        // Anything unexpected while following stops live updates and offers a retry.
+        .catch(() => 'gave-up')
+        .then((reason) => {
+          if (following.current !== controller) return
+          following.current = null
+          if (reason === 'terminal') setPhase('ended')
+          else if (reason === 'gave-up' || reason === 'not-found') setPhase('stalled')
+          // 'unauthorized': the session is already cleared; 'aborted': replaced or unmounted.
+        })
     },
     [token, stop],
   )

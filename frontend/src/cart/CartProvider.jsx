@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../api/client.js'
 import { cartApi } from '../api/endpoints.js'
+import { plainMessage } from '../api/messages.js'
 import { useAuth } from '../auth/context.js'
 import { CartContext } from './context.js'
 
@@ -40,6 +41,8 @@ export default function CartProvider({ children }) {
 
   const refresh = useCallback(async () => {
     const mine = ++sequence.current
+    // A retry after a failed load shows loading, so the Retry button can't be pressed twice.
+    setState((previous) => (previous.status === 'error' ? { ...previous, status: 'loading' } : previous))
     try {
       const cart = await cartApi.get(token)
       if (mine === sequence.current) apply(cart)
@@ -86,7 +89,7 @@ export default function CartProvider({ children }) {
           ok: false,
           code: error instanceof ApiError ? error.code : null,
           status: error instanceof ApiError ? error.status : null,
-          message: error instanceof ApiError ? error.message : 'The cart could not be updated. Please try again.',
+          message: plainMessage(error, 'The cart could not be updated. Please try again.'),
         }
         if (!failed(error)) {
           if (!quiet) setActionError({ code: result.code, message: result.message })

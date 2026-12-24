@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { ALLERGENS, DIETS } from '../api/contract.js'
+import { plainMessage } from '../api/messages.js'
 import { useAuth } from '../auth/context.js'
 import { BrandIcon } from '../components/brand/Brand.jsx'
 import Alert from '../components/ui/Alert.jsx'
@@ -211,7 +212,7 @@ export default function CartPanel({ profile, locked = false, onReview, approvalP
               </Button>
             }
           >
-            {cart.error?.message}
+            {plainMessage(cart.error, 'Please try again.')}
           </Alert>
         ) : null}
         {cart.status === 'ready' ? (

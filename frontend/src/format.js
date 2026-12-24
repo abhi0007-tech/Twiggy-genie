@@ -12,5 +12,7 @@ export function rupees(value) {
 
 /** 27.4 -> "27 min" */
 export function minutes(value) {
-  return `${Math.max(1, Math.round(Number(value)))} min`
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return '—'
+  return `${Math.max(1, Math.round(amount))} min`
 }

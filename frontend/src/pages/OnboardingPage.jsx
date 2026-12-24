@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiError } from '../api/client.js'
 import { addressApi, profileApi } from '../api/endpoints.js'
+import { plainMessage } from '../api/messages.js'
 import { useAuth } from '../auth/context.js'
 import usePageTitle from '../hooks/usePageTitle.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
@@ -49,7 +49,7 @@ function OnboardingForm({ token, profile, addresses }) {
       setSaving(false)
       const fields = fieldErrorsFrom(error)
       setErrors(step === 'preferences' ? { preferences: fields, address: {} } : { preferences: {}, address: fields })
-      const message = error instanceof ApiError ? error.message : 'Saving failed. Please try again.'
+      const message = plainMessage(error, 'Saving failed. Please try again.')
       setFormError(step === 'address' ? `Your preferences are saved, but the address was not: ${message}` : message)
     }
   }

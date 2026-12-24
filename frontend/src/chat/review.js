@@ -1,6 +1,7 @@
 // The Review order button (POST /api/chat/{id}/review). Pure: no React, no network.
 // The server runs every check (allergies, limits, city, opening); this only decides
 // when the button may be pressed and words the server's rejection.
+import { plainMessage } from '../api/messages.js'
 
 /**
  * Whether Review order can be pressed now, and why not. It stays disabled while
@@ -34,7 +35,7 @@ const MESSAGES = {
 export function reviewErrorMessage(error) {
   if (error?.code && MESSAGES[error.code]) return MESSAGES[error.code]
   if (error?.status === 401) return 'Your session has ended. Please sign in again.'
-  return error?.message || 'The order could not be reviewed. Please try again.'
+  return plainMessage(error, 'The order could not be reviewed. Please try again.')
 }
 
 /**

@@ -6,7 +6,7 @@ import { ALLERGENS, CITIES, DIETS } from '../api/contract.js'
 const KNOWN = new Set(ALLERGENS.map((item) => item.value))
 
 /** "300.00" -> "300", "249.50" -> "249.50" */
-export function formatAmount(value) {
+function formatAmount(value) {
   if (value === null || value === undefined || value === '') return ''
   const text = String(value)
   return text.endsWith('.00') ? text.slice(0, -3) : text

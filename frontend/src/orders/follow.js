@@ -6,7 +6,7 @@ import { applyStatusEvent, isTerminal, newestActive } from './tracking.js'
 export const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 15000]
 
 /** setTimeout that ends early (resolves) when `signal` aborts. */
-export function wait(ms, signal) {
+function wait(ms, signal) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve()
     const timer = setTimeout(done, ms)

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ApiError } from '../api/client.js'
 import { profileApi } from '../api/endpoints.js'
+import { plainMessage } from '../api/messages.js'
 import { useAuth } from '../auth/context.js'
 import usePageTitle from '../hooks/usePageTitle.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
@@ -35,7 +35,7 @@ function PreferencesCard({ token, profile, onSaved }) {
       setStatus({ tone: 'success', text: 'Preferences saved.' })
     } catch (error) {
       setErrors(fieldErrorsFrom(error))
-      setStatus({ tone: 'error', text: error instanceof ApiError ? error.message : 'Saving failed. Please try again.' })
+      setStatus({ tone: 'error', text: plainMessage(error, 'Saving failed. Please try again.') })
     } finally {
       setSaving(false)
     }

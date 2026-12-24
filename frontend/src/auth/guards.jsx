@@ -15,7 +15,9 @@ export function PublicOnly() {
   const location = useLocation()
   if (session) {
     const from = location.state?.from
-    return <Navigate to={typeof from === 'string' && from.startsWith('/') ? from : '/'} replace />
+    // Only a path on this site: "//host" would point at another one.
+    const safe = typeof from === 'string' && from.startsWith('/') && !from.startsWith('//')
+    return <Navigate to={safe ? from : '/'} replace />
   }
   return <Outlet />
 }

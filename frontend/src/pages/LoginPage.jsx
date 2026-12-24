@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ApiError } from '../api/client.js'
+import { plainMessage } from '../api/messages.js'
 import biryani from '../assets/biryani-hero.webp'
 import { useAuth } from '../auth/context.js'
 import usePageTitle from '../hooks/usePageTitle.js'
@@ -58,7 +59,7 @@ export default function LoginPage() {
       if (error instanceof ApiError && error.fieldErrors && Object.keys(error.fieldErrors).length) {
         setErrors(error.fieldErrors)
       }
-      setFormError(error instanceof ApiError ? error.message : 'Sign-in failed. Please try again.')
+      setFormError(plainMessage(error, 'Sign-in failed. Please try again.'))
     }
   }
 

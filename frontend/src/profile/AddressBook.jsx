@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { ApiError } from '../api/client.js'
 import { addressApi } from '../api/endpoints.js'
+import { plainMessage } from '../api/messages.js'
 import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
 import AddressFields from './AddressFields.jsx'
 import { EMPTY_ADDRESS, addressForm, addressPayload, fieldErrorsFrom } from './forms.js'
 
 function messageOf(error) {
-  return error instanceof ApiError ? error.message : 'Something went wrong. Please try again.'
+  return plainMessage(error)
 }
 
 function AddressEditor({ initial, existing, onSave, onCancel, submitLabel }) {
