@@ -120,6 +120,32 @@ def test_confirm_after_review_places_the_order_with_the_new_order_placed_fields(
 
 
 @pytest.mark.neon
+def test_a_rest_cart_change_after_review_makes_confirm_return_cart_changed(review_env):
+    # The cart panel's three changes (quantity, add, remove) each void the reviewed order.
+    _, session_scope, rest, new_user, conversation_for, add, review = review_env
+    token, user_id = new_user()
+    dish = eligible_dishes(session_scope)[0]
+    conversation = conversation_for(token)
+    add(token, dish)
+    changes = [
+        ("PUT", f"/api/cart/items/{dish}", {"quantity": 2}),
+        ("POST", "/api/cart/items", {"dish_id": dish, "quantity": 1}),
+        ("DELETE", f"/api/cart/items/{dish}", None),
+    ]
+    for method, path, body in changes:
+        assert review(token, conversation).status_code == 200
+        response = rest.request(method, path, headers=bearer(token), **({"json": body} if body is not None else {}))
+        assert response.status_code == 200, (method, response.text)
+        response = rest.post(f"/api/chat/{conversation}/approve", headers=bearer(token),
+                             json={"acknowledge_warnings": True})
+        assert response.status_code == 200, (method, response.text)
+        events = response.json()["events"]
+        assert events[0]["type"] == "approval_invalid" and events[0]["code"] == "CART_CHANGED", (method, events)
+        assert "order_placed" not in [event["type"] for event in events], method
+        assert orders(session_scope, user_id) == 0, method
+
+
+@pytest.mark.neon
 def test_review_twice_replaces_the_first_which_can_no_longer_be_confirmed(review_env):
     settings, session_scope, rest, new_user, conversation_for, add, review = review_env
     token, user_id = new_user()
