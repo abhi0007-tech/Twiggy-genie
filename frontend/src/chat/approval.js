@@ -88,6 +88,20 @@ export function orderPlacedText(event) {
   ].filter(Boolean).join(' ')
 }
 
+export const CART_CHANGED_NOTE = 'The cart changed. Review your order again.'
+
+/**
+ * After a cart panel change: a successful change voids the open approval (the server
+ * refuses it with CART_CHANGED), so the card closes with a note. A failed or skipped
+ * change, or no open card, changes nothing.
+ *
+ * @returns {{activeApproval: object|null, note: string|null}}
+ */
+export function afterPanelChange(activeApproval, result) {
+  if (!activeApproval || result?.ok !== true) return { activeApproval, note: null }
+  return { activeApproval: null, note: CART_CHANGED_NOTE }
+}
+
 /** "4:05" */
 export function countdown(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`

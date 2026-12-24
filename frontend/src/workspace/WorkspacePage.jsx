@@ -7,6 +7,9 @@ import { requestLimits } from '../cart/limits.js'
 import ChatThread from '../chat/ChatThread.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
 import useChat from '../chat/useChat.js'
+import TrackingPanel, { OrderAnnouncer, OrderDoneBanner } from '../orders/TrackingPanel.jsx'
+import { isTerminal } from '../orders/tracking.js'
+import useOrderTracking from '../orders/useOrderTracking.js'
 import { PageError, PageLoading } from '../components/PageStates.jsx'
 import useProfileData from '../profile/useProfileData.js'
 import SearchView from '../search/SearchView.jsx'
@@ -20,6 +23,10 @@ function Workspace({ profile, addresses }) {
   // Chat sends this same address with every turn.
   const address = addresses.find((item) => item.id === cart.cart?.address_id) ?? addresses[0] ?? null
   const chat = useChat({ addressId: address?.id ?? null })
+  const tracking = useOrderTracking({ placed: chat.placedOrder })
+  // An order on its way replaces the cart; once delivered or cancelled the cart is back.
+  const tracked = tracking.order
+  const onItsWay = tracked !== null && !isTerminal(tracked.status)
   const [draft, setDraft] = useState('')
   const [confirmingNewChat, setConfirmingNewChat] = useState(false)
   // 'chat' or 'search'. Both stay mounted, so switching never loses the chat or the results.
@@ -95,14 +102,22 @@ function Workspace({ profile, addresses }) {
             note={chat.running ? 'Genie is working on your last message…' : undefined}
           />
         </main>
-        <div className="flex max-h-[45dvh] min-h-0 border-t border-line lg:max-h-none lg:border-t-0 [&>aside]:flex-1">
-          <CartPanel
-            profile={profile}
-            locked={chat.running}
-            onReview={reviewOrder}
-            approvalPending={chat.activeApproval !== null}
-            reviewing={chat.deciding === 'review'}
-          />
+        <div className="flex max-h-[45dvh] min-h-0 flex-col border-t border-line lg:max-h-none lg:border-t-0 [&>aside]:flex-1">
+          {onItsWay ? (
+            <TrackingPanel key={tracked.id} tracking={tracking} />
+          ) : (
+            <>
+              {tracked ? <OrderDoneBanner tracking={tracking} /> : null}
+              <CartPanel
+                profile={profile}
+                locked={chat.running}
+                onReview={reviewOrder}
+                approvalPending={chat.activeApproval !== null}
+                reviewing={chat.deciding === 'review'}
+              />
+            </>
+          )}
+          <OrderAnnouncer order={tracked} />
         </div>
       </div>
       <NewChatDialog open={confirmingNewChat} limits={limits} onCancel={() => setConfirmingNewChat(false)} onConfirm={startNewChat} />

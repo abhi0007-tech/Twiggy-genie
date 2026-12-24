@@ -20,6 +20,13 @@ export default function CartProvider({ children }) {
   // Each request takes a number; only the newest response may replace the cart, so a
   // slow older reply never overwrites a newer one.
   const sequence = useRef(0)
+  // Told the result of every change made here (the cart panel), so chat can void its card.
+  const listeners = useRef(new Set())
+
+  const subscribe = useCallback((listener) => {
+    listeners.current.add(listener)
+    return () => listeners.current.delete(listener)
+  }, [])
 
   const apply = useCallback((cart) => setState({ status: 'ready', cart, missing: null, error: null }), [])
 
@@ -68,12 +75,14 @@ export default function CartProvider({ children }) {
       setPending({ dishId, action })
       setActionError(null)
       const mine = ++sequence.current
+      let result
       try {
         const cart = await call()
         if (mine === sequence.current) apply(cart)
-        return { ok: true }
+        result = { ok: true }
+        return result
       } catch (error) {
-        const result = {
+        result = {
           ok: false,
           code: error instanceof ApiError ? error.code : null,
           status: error instanceof ApiError ? error.status : null,
@@ -88,6 +97,7 @@ export default function CartProvider({ children }) {
       } finally {
         busy.current = false
         setPending(null)
+        for (const listener of listeners.current) listener(result)
       }
     },
     [apply, failed, refresh],
@@ -99,12 +109,13 @@ export default function CartProvider({ children }) {
       pending,
       actionError,
       refresh,
+      subscribe,
       add: (dishId, quantity = 1, options) => change('add', dishId, () => cartApi.add(token, dishId, quantity), options),
       setQuantity: (dishId, quantity) => change('quantity', dishId, () => cartApi.setQuantity(token, dishId, quantity)),
       remove: (dishId) => change('remove', dishId, () => cartApi.remove(token, dishId)),
       clearActionError: () => setActionError(null),
     }),
-    [state, pending, actionError, refresh, change, token],
+    [state, pending, actionError, refresh, subscribe, change, token],
   )
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>

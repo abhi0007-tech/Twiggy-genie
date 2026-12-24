@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { chatApi, conversationsApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
 import { useCart } from '../cart/context.js'
-import { nextActiveApproval, resultMessages } from './approval.js'
+import { afterPanelChange, nextActiveApproval, resultMessages } from './approval.js'
 import { chatErrorMessage } from './errors.js'
 import { reviewErrorMessage, runReview } from './review.js'
 import { applyEvent, changesCart, finishTurn, newTurn } from './events.js'
@@ -22,16 +22,39 @@ const id = () => `m${++nextId}`
  */
 export default function useChat({ addressId = null } = {}) {
   const { token } = useAuth()
-  const { refresh: refreshCart } = useCart()
+  const { refresh: refreshCart, subscribe: onCartPanelChange } = useCart()
   const [messages, setMessages] = useState([])
   const [conversationId, setConversationId] = useState(null)
   const [activeApproval, setActiveApproval] = useState(null)
   const [running, setRunning] = useState(false)
   const [deciding, setDeciding] = useState(null) // 'approve' | 'decline' | 'review' | null
+  // The newest order placed from this chat, for the tracking panel: {orderId, key}.
+  const [placedOrder, setPlacedOrder] = useState(null)
+  const notePlaced = useCallback((events) => {
+    const placed = events.findLast((event) => event.type === 'order_placed' && event.order_id)
+    if (placed) setPlacedOrder({ orderId: placed.order_id, key: id() })
+  }, [])
   const busy = useRef(false)
   const reading = useRef(null)
+  const active = useRef(null)
 
   useEffect(() => () => reading.current?.abort(), [])
+  useEffect(() => {
+    active.current = activeApproval
+  }, [activeApproval])
+
+  // A successful change in the cart panel voids the open card on the server: close it here too.
+  useEffect(
+    () =>
+      onCartPanelChange((result) => {
+        const { note } = afterPanelChange(active.current, result)
+        if (!note) return
+        active.current = null
+        setActiveApproval(null)
+        setMessages((list) => [...list, { id: id(), role: 'notice', tone: 'warning', text: note }])
+      }),
+    [onCartPanelChange],
+  )
 
   const send = useCallback(
     async (text) => {
@@ -62,6 +85,7 @@ export default function useChat({ addressId = null } = {}) {
           }
         }
         update((turn) => finishTurn(turn))
+        notePlaced(seen)
         // An exact "yes" typed in chat can also resolve the card; a cart change voids it.
         setActiveApproval((current) => nextActiveApproval(current, seen, { cartChanged }))
         // A new chat drops the cart's request limits on the server: show that.
@@ -80,7 +104,7 @@ export default function useChat({ addressId = null } = {}) {
         setRunning(false)
       }
     },
-    [token, conversationId, addressId, refreshCart],
+    [token, conversationId, addressId, refreshCart, notePlaced],
   )
 
   /**
@@ -98,7 +122,8 @@ export default function useChat({ addressId = null } = {}) {
     setMessages((list) => [...list, ...notices, ...freshTurn])
     // The fresh turn holds the same event objects, so the new card is found by identity.
     setActiveApproval(nextActiveApproval(null, events))
-  }, [])
+    notePlaced(events)
+  }, [notePlaced])
 
   /** Confirm or Decline: runs only the server's stored pending approval for this conversation. */
   const decide = useCallback(
@@ -165,6 +190,6 @@ export default function useChat({ addressId = null } = {}) {
   }, [])
 
   return {
-    messages, conversationId, running: running || deciding !== null, deciding, activeApproval, send, approve, decline, review, reset,
+    messages, conversationId, running: running || deciding !== null, deciding, activeApproval, placedOrder, send, approve, decline, review, reset,
   }
 }
