@@ -1,6 +1,6 @@
 // One function per existing backend route (backend/api/*.py). Identity always comes
 // from the bearer token; no call sends a user ID.
-import { ApiError, request, streamEvents } from './client.js'
+import { ApiError, eventStream, request, streamEvents } from './client.js'
 
 /** @typedef {import('./contract.js').AuthTokens} AuthTokens */
 
@@ -57,12 +57,20 @@ export const cartApi = {
 }
 
 export const chatApi = {
-  /** POST /api/chat. Omit conversationId to start a new conversation. */
-  send: (token, message, conversationId) =>
-    request('/api/chat', {
+  /**
+   * POST /api/chat/stream: one turn as server-sent events. Omit conversationId to
+   * start a new conversation; addressId is one of the user's saved addresses.
+   */
+  stream: (token, { message, conversationId = null, addressId = null }, { signal } = {}) =>
+    eventStream('/api/chat/stream', {
       method: 'POST',
       token,
-      body: conversationId ? { message, conversation_id: conversationId } : { message },
+      signal,
+      body: {
+        message,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+        ...(addressId ? { address_id: addressId } : {}),
+      },
     }),
   /** POST /api/chat/{id}/approve: runs the server's stored pending approval only. */
   approve: (token, conversationId, acknowledgeWarnings = false) =>

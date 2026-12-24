@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { chatApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
 import { useCart } from '../cart/context.js'
@@ -13,9 +13,13 @@ const id = () => `m${++nextId}`
 /**
  * The conversation on screen. Keeps conversation_id so follow-ups continue the
  * same server conversation. One request at a time (send, Confirm or Decline);
- * nothing is retried on its own.
+ * nothing is retried on its own. `addressId` (the address the header shows) is
+ * sent with every turn.
+ *
+ * Leaving the page mid-turn only stops reading: the server still finishes the
+ * turn, and the cart is fetched again when the workspace opens.
  */
-export default function useChat() {
+export default function useChat({ addressId = null } = {}) {
   const { token } = useAuth()
   const { refresh: refreshCart } = useCart()
   const [messages, setMessages] = useState([])
@@ -24,6 +28,9 @@ export default function useChat() {
   const [running, setRunning] = useState(false)
   const [deciding, setDeciding] = useState(null) // 'approve' | 'decline' | null
   const busy = useRef(false)
+  const reading = useRef(null)
+
+  useEffect(() => () => reading.current?.abort(), [])
 
   const send = useCallback(
     async (text) => {
@@ -38,9 +45,11 @@ export default function useChat() {
       const update = (change) =>
         setMessages((list) => list.map((item) => (item.id === replyId ? { ...item, turn: change(item.turn) } : item)))
       setMessages((list) => [...list, { id: id(), role: 'user', text }, { id: replyId, role: 'genie', turn: newTurn() }])
+      const controller = new AbortController()
+      reading.current = controller
 
       try {
-        for await (const event of chatTurn(token, text, conversationId)) {
+        for await (const event of chatTurn(token, text, conversationId, { addressId, signal: controller.signal })) {
           if ((event.type === 'conversation' || event.type === 'final') && event.conversation_id) {
             setConversationId(event.conversation_id)
           }
@@ -58,16 +67,19 @@ export default function useChat() {
         if (startsNewChat) refreshCart()
         return true
       } catch (error) {
+        // The page is gone (unmounted): nothing left to show.
+        if (controller.signal.aborted) return false
         update((turn) => finishTurn(turn, chatErrorMessage(error)))
         // Part of the turn may have run; show the server's cart as it is now.
         refreshCart()
         return false
       } finally {
+        if (reading.current === controller) reading.current = null
         busy.current = false
         setRunning(false)
       }
     },
-    [token, conversationId, refreshCart],
+    [token, conversationId, addressId, refreshCart],
   )
 
   /** Confirm or Decline: runs only the server's stored pending approval for this conversation. */
