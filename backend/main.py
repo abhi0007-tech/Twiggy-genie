@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from backend.api.auth import router as auth_router
+from backend.api.cart import router as cart_router
 from backend.api.catalogue import router as catalogue_router
 from backend.api.chat import router as chat_router
 from backend.api.eval import router as eval_router
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(catalogue_router)
+    app.include_router(cart_router)
     app.include_router(profile_router)
     app.include_router(eval_router)
     app.include_router(orders_router)
