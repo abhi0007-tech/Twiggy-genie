@@ -42,6 +42,20 @@ export const catalogueApi = {
     request(`/api/restaurants/${path(restaurantId)}/menu`, { token, query: { address_id: addressId } }),
 }
 
+// backend/api/cart.py. Bodies never carry limit fields; limits change only through
+// the backend's tighten-only paths.
+export const cartApi = {
+  /** GET /api/cart. 404 PROFILE_REQUIRED or ADDRESS_REQUIRED until both are saved. */
+  get: (token) => request('/api/cart', { token }),
+  /** POST /api/cart/items: adds to any quantity already in the cart. */
+  add: (token, dishId, quantity) => request('/api/cart/items', { method: 'POST', token, body: { dish_id: dishId, quantity } }),
+  /** PUT /api/cart/items/{dish_id}: sets the exact quantity. */
+  setQuantity: (token, dishId, quantity) =>
+    request(`/api/cart/items/${path(dishId)}`, { method: 'PUT', token, body: { quantity } }),
+  /** DELETE /api/cart/items/{dish_id} */
+  remove: (token, dishId) => request(`/api/cart/items/${path(dishId)}`, { method: 'DELETE', token }),
+}
+
 export const chatApi = {
   /** POST /api/chat. Omit conversationId to start a new conversation. */
   send: (token, message, conversationId) =>

@@ -7,6 +7,7 @@ import OnboardingPage from './pages/OnboardingPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import StagePlaceholder from './pages/StagePlaceholder.jsx'
+import WorkspacePage from './workspace/WorkspacePage.jsx'
 import OnboardingGate from './profile/OnboardingGate.jsx'
 
 // The nine design references are states inside these few routes, not nine pages.
@@ -22,10 +23,7 @@ export default function App() {
             </Route>
             <Route element={<RequireAuth />}>
               <Route element={<OnboardingGate />}>
-                <Route
-                  path="/"
-                  element={<StagePlaceholder title="Genie workspace" stage={3} links={[{ to: '/profile', label: 'Your profile' }]} />}
-                />
+                <Route path="/" element={<WorkspacePage />} />
               </Route>
               <Route path="/onboarding" element={<OnboardingPage />} />
               <Route path="/profile" element={<ProfilePage />} />
