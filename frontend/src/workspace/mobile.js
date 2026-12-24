@@ -13,7 +13,7 @@ export const PHONE_QUERY = '(max-width: 639.98px)'
  */
 export function sheetButton({ cart, order }) {
   if (order && !isTerminal(order.status)) {
-    const status = STEP_LABELS[order.status] ?? order.status
+    const status = STEP_LABELS[order.status] ?? 'status not known yet'
     return { kind: 'order', badge: null, label: `Your order: ${status}. Open order tracking`, sheet: 'Your order' }
   }
   const items = cart?.items ?? []

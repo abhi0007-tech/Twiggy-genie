@@ -2,7 +2,7 @@
 // change one Genie turn on screen. Pure functions: no React, no network.
 
 /** Human labels for the model's tools; the tool name is shown as well, smaller. */
-export const TOOL_LABELS = {
+const TOOL_LABELS = {
   search_restaurants: 'Searched for dishes',
   get_menu: 'Read a menu',
   view_cart: 'Checked your cart',
@@ -20,7 +20,7 @@ export const TOOL_LABELS = {
 }
 
 /** graph.py CART_CHANGING_TOOLS: after one of these succeeds, the cart is read again. */
-export const CART_CHANGING_TOOLS = new Set([
+const CART_CHANGING_TOOLS = new Set([
   'add_to_cart', 'update_cart_item', 'remove_from_cart', 'replace_cart_item', 'tighten_limit', 'add_chat_allergy',
 ])
 

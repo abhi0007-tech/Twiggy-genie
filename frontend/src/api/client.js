@@ -117,13 +117,3 @@ export async function* eventStream(path, { token, signal, method = 'GET', body }
     throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message: 'Live updates were interrupted.' })
   }
 }
-
-/**
- * The same stream with a callback per event. Resolves when the server ends it.
- *
- * @param {string} path
- * @param {{token: string, signal?: AbortSignal, onEvent: (event: {event: string, id: string|null, data: any}) => void, method?: string, body?: any}} options
- */
-export async function streamEvents(path, { onEvent, ...options }) {
-  for await (const event of eventStream(path, options)) onEvent(event)
-}

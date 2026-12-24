@@ -1,3 +1,4 @@
+import { plainMessage } from '../api/messages.js'
 import Alert from './ui/Alert.jsx'
 import Button from './ui/Button.jsx'
 import Spinner from './ui/Spinner.jsx'
@@ -25,7 +26,7 @@ export function PageError({ title, error, onRetry }) {
           ) : null
         }
       >
-        {error?.message ?? 'Please try again.'}
+        {plainMessage(error, 'Please try again.')}
       </Alert>
     </div>
   )

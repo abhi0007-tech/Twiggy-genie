@@ -1248,7 +1248,14 @@ restaurants in each city's averages.
 
 ## Frontend
 
-In a second terminal, from the repository root:
+A React 19 single-page app in `frontend/` (Vite, Tailwind CSS 4, React Router).
+It talks only to the backend's REST and server-sent-event routes; it holds no model,
+database or signing keys, and every guardrail runs on the backend.
+
+### Running it
+
+Start the backend first (see Backend), then in a second terminal, from the
+repository root:
 
 ```powershell
 cd frontend
@@ -1256,9 +1263,45 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open <http://localhost:5173>. The development server uses a fixed port so it
-matches the backend CORS configuration. Tailwind CSS uses `@tailwindcss/vite`
-and the CSS import in `src/index.css`; no separate PostCSS configuration is needed.
+Open <http://localhost:5173>. The port is fixed (`strictPort`) because the
+backend's default CORS origin is `http://localhost:5173`; if 5173 is taken, the
+server stops instead of moving to another port.
+
+### Environment variable
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_BASE_URL` | `http://127.0.0.1:8000` | The backend's base URL, without a trailing slash. |
+
+Copy `frontend/.env.example` to `frontend/.env` to change it. Vite copies every
+`VITE_` value into the browser bundle, so this file must only ever hold the public
+backend URL. The value is read at build time: rebuild after changing it.
+
+### Scripts
+
+| Command | What it does |
+|---|---|
+| `npm.cmd run dev` | Development server on port 5173, with hot reload. |
+| `npm.cmd run build` | Production build into `frontend/dist`. |
+| `npm.cmd run preview` | Serves the built `dist` locally, to check a build. |
+
+### Screens
+
+| Route | Screen |
+|---|---|
+| `/login`, `/register` | Sign in and Create account (email and password). |
+| `/onboarding` | Food preferences (diet, allergens, preferred budget) and a first delivery address. It can be skipped for the current tab. |
+| `/` | The workspace: chat with Genie (tool steps, approval cards with Confirm and Decline), direct search with restaurant menus, and the cart panel with Review order. While an order is on its way the cart panel becomes order tracking, with live status and Cancel while the order is placed or accepted. |
+| `/profile` | Edit preferences, and add, edit or delete delivery addresses. |
+| any other path | A not-found page with a way back. |
+
+On phones (narrower than 640 px) the cart and order tracking open as a bottom
+sheet from the cart button in the header.
+
+Every screen except sign-in, registration and not-found needs a signed-in user.
+The session is kept for the current browser tab only and lasts as long as the
+backend's token (30 minutes). Any reply of HTTP 401 signs out and returns to the
+sign-in page.
 
 ### Known limitations
 

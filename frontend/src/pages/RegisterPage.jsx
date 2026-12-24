@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ApiError } from '../api/client.js'
+import { plainMessage } from '../api/messages.js'
 import thali from '../assets/thali-hero.webp'
 import { useAuth } from '../auth/context.js'
 import usePageTitle from '../hooks/usePageTitle.js'
@@ -43,7 +44,7 @@ export default function RegisterPage() {
         return
       }
       if (error instanceof ApiError && Object.keys(error.fieldErrors).length) setErrors(error.fieldErrors)
-      setFormError(error instanceof ApiError ? error.message : 'Registration failed. Please try again.')
+      setFormError(plainMessage(error, 'Registration failed. Please try again.'))
     }
   }
 

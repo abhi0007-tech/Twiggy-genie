@@ -6,6 +6,7 @@
 // ..., final), then `event: done` {conversation_id, usage}. `event: error` {code, message}
 // ends a turn that failed after it started. Heartbeat comments never reach here.
 import { ApiError } from '../api/errors.js'
+import { asEvent } from '../api/shapes.js'
 
 /**
  * @param {AsyncIterable<{event: string, data: any}>} frames
@@ -22,7 +23,9 @@ export async function* turnEvents(frames) {
         message: typeof data?.message === 'string' ? data.message : 'Something went wrong.',
       })
     }
-    if (data && typeof data === 'object' && typeof data.type === 'string') yield data
+    // A frame that is not a chat event is skipped; a known event's fields are cleaned first.
+    const cleaned = asEvent(data)
+    if (cleaned) yield cleaned
   }
   // The stream closed without `done`: the turn may or may not have finished on the server.
   throw new ApiError({ status: 0, code: 'NETWORK_ERROR', message: 'The reply stream ended early.' })

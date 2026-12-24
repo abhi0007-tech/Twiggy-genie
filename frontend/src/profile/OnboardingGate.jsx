@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet } from 'react-router-dom'
 import { profileApi } from '../api/endpoints.js'
+import { plainMessage } from '../api/messages.js'
 import { useAuth } from '../auth/context.js'
 import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -20,7 +21,7 @@ export default function OnboardingGate() {
     let current = true
     profileApi.get(token).then(
       (profile) => current && setState({ status: 'ready', hasProfile: profile !== null }),
-      (error) => current && setState({ status: 'error', message: error.message }),
+      (error) => current && setState({ status: 'error', message: plainMessage(error, 'Please try again.') }),
     )
     return () => {
       current = false

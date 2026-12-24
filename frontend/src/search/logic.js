@@ -1,5 +1,6 @@
 // Direct search logic over backend/services/catalogue.py and the cart REST routes.
 // Pure functions: no React, no network.
+import { plainMessage } from '../api/messages.js'
 
 /** Search returns at most this many dishes (SearchFilters.limit, 1-100). */
 export const SEARCH_LIMIT = 100
@@ -86,7 +87,7 @@ export function addErrorMessage(result) {
 
 /** Search and menu loading errors share the same codes. */
 export function loadErrorMessage(error) {
-  return ADD_ERRORS[error?.code] ?? error?.message ?? 'Something went wrong. Please try again.'
+  return ADD_ERRORS[error?.code] ?? plainMessage(error)
 }
 
 /**

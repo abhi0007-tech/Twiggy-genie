@@ -26,42 +26,45 @@ const MARKERS = {
 }
 
 function Stepper({ order }) {
-  const { steps, cancelled, cancelledAt } = stepStates(order)
+  const { steps, cancelled, cancelledAt, known } = stepStates(order)
   return (
-    <ol aria-label="Order progress" className="space-y-3">
-      {steps.map((step) => {
-        const time = clockTime(step.at)
-        return (
-          <li key={step.status} aria-current={step.state === 'current' ? 'step' : undefined} className="flex items-start gap-3">
-            <span aria-hidden="true" className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border-2 text-xs font-bold ${MARKERS[step.state]}`}>
-              {step.state === 'done' ? '✓' : step.state === 'current' ? '•' : ''}
+    <>
+      {known ? null : <p className="text-sm text-muted">The latest status can't be shown here yet. It updates on its own.</p>}
+      <ol aria-label="Order progress" className="space-y-3">
+        {steps.map((step) => {
+          const time = clockTime(step.at)
+          return (
+            <li key={step.status} aria-current={step.state === 'current' ? 'step' : undefined} className="flex items-start gap-3">
+              <span aria-hidden="true" className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border-2 text-xs font-bold ${MARKERS[step.state]}`}>
+                {step.state === 'done' ? '✓' : step.state === 'current' ? '•' : ''}
+              </span>
+              <span className="min-w-0">
+                <span className={`block text-[15px] ${step.state === 'current' ? 'font-bold text-ink' : step.state === 'done' ? 'font-semibold text-ink' : 'text-muted'}`}>
+                  {step.label}
+                </span>
+                <span className="block text-xs text-muted">
+                  {step.state === 'done' && time ? time : null}
+                  {step.state === 'current' ? `Now${time ? `, since ${time}` : ''}` : null}
+                  {step.state === 'upcoming' ? 'Not yet' : null}
+                  {step.state === 'skipped' ? 'Not reached' : null}
+                </span>
+              </span>
+            </li>
+          )
+        })}
+        {cancelled ? (
+          <li aria-current="step" className="flex items-start gap-3">
+            <span aria-hidden="true" className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border-2 border-danger bg-danger-pale text-xs font-bold text-danger">
+              ×
             </span>
-            <span className="min-w-0">
-              <span className={`block text-[15px] ${step.state === 'current' ? 'font-bold text-ink' : step.state === 'done' ? 'font-semibold text-ink' : 'text-muted'}`}>
-                {step.label}
-              </span>
-              <span className="block text-xs text-muted">
-                {step.state === 'done' && time ? time : null}
-                {step.state === 'current' ? `Now${time ? `, since ${time}` : ''}` : null}
-                {step.state === 'upcoming' ? 'Not yet' : null}
-                {step.state === 'skipped' ? 'Not reached' : null}
-              </span>
+            <span>
+              <span className="block text-[15px] font-bold text-danger">{STEP_LABELS.CANCELLED}</span>
+              {clockTime(cancelledAt) ? <span className="block text-xs text-muted">{clockTime(cancelledAt)}</span> : null}
             </span>
           </li>
-        )
-      })}
-      {cancelled ? (
-        <li aria-current="step" className="flex items-start gap-3">
-          <span aria-hidden="true" className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border-2 border-danger bg-danger-pale text-xs font-bold text-danger">
-            ×
-          </span>
-          <span>
-            <span className="block text-[15px] font-bold text-danger">{STEP_LABELS.CANCELLED}</span>
-            {clockTime(cancelledAt) ? <span className="block text-xs text-muted">{clockTime(cancelledAt)}</span> : null}
-          </span>
-        </li>
-      ) : null}
-    </ol>
+        ) : null}
+      </ol>
+    </>
   )
 }
 
