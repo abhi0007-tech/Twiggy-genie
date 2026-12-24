@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5173"
     app_env: str = "development"
     check_opening_hours: bool = False
+    # Seconds between SSE comment heartbeats on /api/chat/stream while Genie works.
+    chat_stream_heartbeat_seconds: float = Field(default=15.0, gt=0)
 
     # Retain the original comma-separated CORS override for existing setups.
     cors_origins: str | None = None

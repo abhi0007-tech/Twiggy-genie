@@ -46,6 +46,12 @@ def restaurant_is_open(is_open: bool, open_hours: str, check_hours: bool,
     return False
 
 
+def require_owned_address(session: Session, user_id: UUID, address_id: UUID) -> None:
+    """Reject an address that is not one of this user's saved addresses (404, like any unknown one)."""
+    if session.scalar(select(Address.id).where(Address.id == address_id, Address.user_id == user_id)) is None:
+        raise CatalogueError("ADDRESS_NOT_FOUND", "Select one of your saved addresses.")
+
+
 def user_context(session: Session, user_id: UUID, address_id: UUID | None) -> tuple[UserProfile, Address]:
     profile = session.get(UserProfile, user_id)
     if profile is None:

@@ -44,8 +44,9 @@ def approval_event(pending: store.Pending) -> dict:
     event = {"type": "approval_request", "action": pending.action, "summary": describe(pending.action, payload),
              "expires_at": pending.expires_at.isoformat()}
     if pending.action == "place_order":
-        event.update({key: payload[key] for key in ("confirmation_id", "total", "delivery_minutes",
-                                                     "warning_codes", "items")})
+        # The confirmation id stays server-side: Confirm runs the stored pending approval,
+        # so the client never needs it and never sends it.
+        event.update({key: payload[key] for key in ("total", "delivery_minutes", "warning_codes", "items")})
         event["warnings"] = warning_lines(payload)
         event["needs_acknowledgement"] = bool(payload["warning_codes"])
     return event

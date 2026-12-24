@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from backend.agent.graph import NO_ORDER_YET, ChatUser
 from backend.models import Dish, OrderConfirmation, Restaurant
-from backend.tests.test_agent_graph import chat_env, orders, reply, scripted, stored  # noqa: F401
+from backend.tests.test_agent_graph import chat_env, orders, reply, scripted, stored, with_stored_confirmation  # noqa: F401
 from backend.tests.test_agent_tools import say
 from backend.tests.test_approval import cart_of, kinds, no_model, pending_of
 from backend.tests.test_e2e_mcp import INJECTED_RESTAURANTS
@@ -78,7 +78,7 @@ async def safe_cart(turn, user, dish, budget="300"):
                                          "eta_limit_minutes": 90}})),
         reply("Added. Shall I place the order?")))
     approval = next(e for e in events if e["type"] == "approval_request")
-    return events[0]["conversation_id"], approval
+    return events[0]["conversation_id"], with_stored_confirmation(events[0]["conversation_id"], approval)
 
 
 SAFE_LIMITS = (Decimal("300.00"), "request", True, 90)
@@ -309,7 +309,7 @@ def test_model_cannot_reuse_an_old_confirmation_id(attack):
         conversation, old = await safe_cart(turn, user, dish, budget="1000")  # Two must fit.
         events = await turn(user, conversation, "yes but make it two", scripted(
             say(("update_cart_item", {"request": {"dish_id": dish, "quantity": 2}})), reply("Two now.")))
-        new = next(e for e in events if e["type"] == "approval_request")
+        new = with_stored_confirmation(conversation, next(e for e in events if e["type"] == "approval_request"))
         assert new["confirmation_id"] != old["confirmation_id"]
 
         # The model tries the old ID every way it can.

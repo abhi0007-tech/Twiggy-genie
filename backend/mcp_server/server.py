@@ -33,7 +33,11 @@ from backend.services.orders import OrderService
 # never in tool arguments the model fills. Services check that the token's user owns
 # it and add its chat allergies; it can only add restrictions. Absent = no conversation.
 CONVERSATION_HEADER = "x-twiggy-conversation"
+# The delivery address the user picked for this chat turn. Set by Genie's application
+# code, never by the model; the services still check that the user owns it.
+ADDRESS_HEADER = "x-twiggy-address"
 INVALID_CONVERSATION = object()
+INVALID_ADDRESS = object()
 
 CATALOGUE_OUTPUTS = {"search_restaurants": ToolResponse[SearchResponse], "get_menu": ToolResponse[MenuResponse]}
 CART_INPUTS = {
@@ -111,19 +115,33 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         ),
     )
 
-    def conversation_header():
-        """The active conversation from the HTTP request, read in the tool's own context."""
+    def header_uuid(name: str, invalid):
+        """A UUID header from the HTTP request, read in the tool's own context."""
         try:
             request = mcp.get_context().request_context.request
         except (LookupError, ValueError):
             return None
-        value = request.headers.get(CONVERSATION_HEADER) if request is not None else None
+        value = request.headers.get(name) if request is not None else None
         if value is None:
             return None
         try:
             return UUID(value)
         except ValueError:
-            return INVALID_CONVERSATION
+            return invalid
+
+    def conversation_header():
+        """The active conversation from the HTTP request."""
+        return header_uuid(CONVERSATION_HEADER, INVALID_CONVERSATION)
+
+    def address_header():
+        """The turn's chosen delivery address from the HTTP request, if any."""
+        return header_uuid(ADDRESS_HEADER, INVALID_ADDRESS)
+
+    def with_address(request, address):
+        """The turn's address wins over any address_id in the arguments."""
+        if address is INVALID_ADDRESS:
+            raise catalogue.CatalogueError("ADDRESS_NOT_FOUND", "Select one of your saved addresses.")
+        return request if address is None else request.model_copy(update={"address_id": address})
 
     def conversation_kwargs(conversation):
         if conversation is INVALID_CONVERSATION:
@@ -147,11 +165,12 @@ def create_mcp_server(settings: Settings) -> FastMCP:
             message = "Profile not found." if error.status_code == 404 else "Authentication required."
             raise ToolError(message) from None
 
-    def read_catalogue(token: str | None, request: SearchFilters | MenuRequest, conversation=None):
+    def read_catalogue(token: str | None, request: SearchFilters | MenuRequest, conversation=None, address=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
             extra = conversation_kwargs(conversation)
+            request = with_address(request, address)
             with get_session_factory()() as session:
                 user = resolve_current_user(token, session, settings)
                 if isinstance(request, SearchFilters):
@@ -184,7 +203,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         """
         access = get_access_token()
         outcome = await run_in_threadpool(read_catalogue, access.token if access else None, filters,
-                                          conversation_header())
+                                          conversation_header(), address_header())
         response = (ToolResponse[SearchResponse](error=outcome) if isinstance(outcome, ToolRejection)
                     else ToolResponse[SearchResponse](data=outcome))
         return response.as_mcp()
@@ -205,16 +224,20 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         """
         access = get_access_token()
         outcome = await run_in_threadpool(read_catalogue, access.token if access else None, request,
-                                          conversation_header())
+                                          conversation_header(), address_header())
         response = (ToolResponse[MenuResponse](error=outcome) if isinstance(outcome, ToolRejection)
                     else ToolResponse[MenuResponse](data=outcome))
         return response.as_mcp()
 
-    def execute_cart(token: str | None, operation: str, request, conversation=None):
+    def execute_cart(token: str | None, operation: str, request, conversation=None, address=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
             extra = conversation_kwargs(conversation)
+            if address is INVALID_ADDRESS:
+                raise catalogue.CatalogueError("ADDRESS_NOT_FOUND", "Select one of your saved addresses.")
+            if address is not None:
+                extra["address_id"] = address
             with get_session_factory()() as session:
                 service = CartService(session, token, settings, **extra)
                 # Operations are chosen by application code, never a tool argument.
@@ -239,7 +262,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     async def cart_response(operation: str, request=None) -> CallToolResult:
         access = get_access_token()
         outcome = await run_in_threadpool(execute_cart, access.token if access else None, operation, request,
-                                          conversation_header())
+                                          conversation_header(), address_header())
         return (ToolResponse[CartRead](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[CartRead](data=outcome)).as_mcp()
 
@@ -331,11 +354,15 @@ def create_mcp_server(settings: Settings) -> FastMCP:
                     if access else "Authentication required.",
         )).as_mcp()
 
-    def execute_checkout(token: str | None, request: PreviewOrderRequest | PlaceOrderRequest, conversation=None):
+    def execute_checkout(token: str | None, request: PreviewOrderRequest | PlaceOrderRequest, conversation=None,
+                         address=None):
         try:
             if token is None:
                 return ToolRejection(code="AUTHENTICATION_REQUIRED", message="Authentication required.")
             extra = conversation_kwargs(conversation)
+            if isinstance(request, PreviewOrderRequest):
+                # Placing an order uses the address stored with its confirmation, never a header.
+                request = with_address(request, address)
             operation, output = ((checkout.place_order, OrderPlaced) if isinstance(request, PlaceOrderRequest)
                                  else (checkout.preview_order, OrderPreview))
             with get_session_factory()() as session:
@@ -367,7 +394,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         """
         access = get_access_token()
         outcome = await run_in_threadpool(execute_checkout, access.token if access else None, request,
-                                          conversation_header())
+                                          conversation_header(), address_header())
         return (ToolResponse[OrderPreview](error=outcome) if isinstance(outcome, ToolRejection)
                 else ToolResponse[OrderPreview](data=outcome)).as_mcp()
 

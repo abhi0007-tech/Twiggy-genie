@@ -124,6 +124,14 @@ def chat_env(eval_app, monkeypatch):
         yield app, settings, session_scope, rest, new_user, turn
 
 
+def with_stored_confirmation(conversation_id, event):
+    """approval_request events never carry the confirmation id; read it from the stored pending approval."""
+    assert "confirmation_id" not in event
+    with database.get_session_factory()() as session:
+        payload = session.get(Conversation, conversation_id, populate_existing=True).pending_payload
+    return {**event, "confirmation_id": payload["confirmation_id"]}
+
+
 def eligible_dishes(session_scope, restaurant="R007"):
     from backend.models import Dish
     with session_scope() as session:
@@ -179,7 +187,7 @@ def test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_withou
         with session_scope() as session:
             saved = session.get(Conversation, conversation)
             assert saved.pending_action == "place_order"
-            assert saved.pending_payload["confirmation_id"] == approval["confirmation_id"]
+            assert saved.pending_payload["confirmation_id"] and "confirmation_id" not in approval
         rows = stored(session_scope, conversation)
         assert [r for r, _ in rows].count("user") == 2 and [r for r, _ in rows].count("assistant") == 2
         assert rows[0] == ("user", "add one fruit custard")

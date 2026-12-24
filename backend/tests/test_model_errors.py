@@ -99,7 +99,7 @@ def chat_app(monkeypatch):
     """The real app and routes, with authentication and the turn replaced by fakes (no DB, no MCP)."""
     app = create_app(Settings(_env_file=None, jwt_secret="x" * 40))
 
-    async def fake_authenticate(token, settings):
+    async def fake_authenticate(token, settings, address_id=None):
         return ChatUser(user_id=uuid4(), token=token)
     monkeypatch.setattr(chat_api, "authenticate", fake_authenticate)
     app.state.chat_model_factory = lambda callbacks=None: object()

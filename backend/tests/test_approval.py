@@ -15,7 +15,7 @@ from backend.approval import store
 from backend.approval.rules import is_exact_approval, warning_lines
 from backend.models import Cart, Conversation, OrderConfirmation, UserProfile
 from backend.tests.test_agent_graph import (  # noqa: F401
-    chat_env, eligible_dishes, orders, reply, scripted, stored,
+    chat_env, eligible_dishes, orders, reply, scripted, stored, with_stored_confirmation,
 )
 from backend.tests.test_agent_tools import say
 from backend.tests.test_eval_mcp import bearer, eval_app  # noqa: F401
@@ -89,7 +89,7 @@ async def ordered_cart(turn, user, dish, quantity=1, budget=None, conversation=N
         say(("add_to_cart", {"request": request})), reply("Added. Shall I place the order?")))
     approval = next(e for e in events if e["type"] == "approval_request")
     assert approval["action"] == "place_order"
-    return events[0]["conversation_id"], approval
+    return events[0]["conversation_id"], with_stored_confirmation(events[0]["conversation_id"], approval)
 
 
 @pytest.mark.neon
@@ -136,7 +136,7 @@ def test_yes_with_extra_words_goes_to_the_model_and_places_nothing(chat_env):
         events = await turn(user, conversation, "yes but make it two", model)
         assert model.prompts and model.prompts[0][-1].content == "yes but make it two"
         assert "order_placed" not in kinds(events) and orders(session_scope, user_id) == 0
-        second = next(e for e in events if e["type"] == "approval_request")
+        second = with_stored_confirmation(conversation, next(e for e in events if e["type"] == "approval_request"))
         assert second["confirmation_id"] != first["confirmation_id"]
         assert [i["quantity"] for i in second["items"]] == [2]
         # The new preview replaced the old one: only one pending approval.
@@ -185,7 +185,7 @@ def test_yes_after_a_cart_change_places_nothing_and_offers_a_new_preview(chat_en
         assert events[1]["code"] == "CART_CHANGED"
         assert "Your cart changed" in events[-1]["content"] and "new preview" in events[-1]["content"]
         assert orders(session_scope, user_id) == 0
-        renewed = events[2]
+        renewed = with_stored_confirmation(conversation, events[2])
         assert renewed["confirmation_id"] != first["confirmation_id"]
 
         # The new preview can be approved.

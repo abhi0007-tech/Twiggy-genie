@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend import database
 from backend.config import Settings
-from backend.mcp_server.server import CONVERSATION_HEADER
+from backend.mcp_server.server import ADDRESS_HEADER, CONVERSATION_HEADER
 from backend.schemas.cart import Minutes
 from backend.schemas.profile import Budget
 from backend.services import conversations
@@ -105,11 +105,13 @@ def invalid_arguments(_error) -> str:
 
 
 def mcp_client(base_url: str, token: str, conversation_id: UUID | None = None, *,
-               httpx_client_factory=None) -> MultiServerMCPClient:
-    """The user's own MCP connection. The conversation header is set here, never by the model."""
+               address_id: UUID | None = None, httpx_client_factory=None) -> MultiServerMCPClient:
+    """The user's own MCP connection. The conversation and address headers are set here, never by the model."""
     headers = {"Authorization": f"Bearer {token}"}
     if conversation_id is not None:
         headers[CONVERSATION_HEADER] = str(conversation_id)
+    if address_id is not None:
+        headers[ADDRESS_HEADER] = str(address_id)
     connection: dict[str, Any] = {"url": base_url.rstrip("/") + "/mcp", "transport": "streamable_http",
                                   "headers": headers, "timeout": 30}
     if httpx_client_factory is not None:
