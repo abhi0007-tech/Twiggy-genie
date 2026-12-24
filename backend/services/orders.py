@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session
 
 from backend.auth import resolve_current_user
 from backend.config import Settings
-from backend.models import Order, OrderStatusHistory
-from backend.schemas.orders import OrderHistoryRead, OrderRead, OrderRequest, OrdersRead
+from backend.models import Order, OrderItem, OrderStatusHistory
+from backend.schemas.orders import (OrderAddressRead, OrderDetailRead, OrderHistoryRead, OrderLineRead, OrderRead,
+                                    OrderRequest, OrdersRead, OrderStatusRead)
 from backend.services.catalogue import CatalogueError
-from backend.simulator.orders import TIMELINE, due_transitions, estimated_delivery_at, utc_now
+from backend.simulator.orders import (TERMINAL_STATUSES, TIMELINE, due_transitions, estimated_delivery_at,
+                                     next_status_at, utc_now)
 
 
 class OrderError(CatalogueError):
@@ -107,3 +109,44 @@ class OrderService:
             for order in orders:
                 self._advance(order, now)
             return OrdersRead(orders=[self._read(order) for order in orders])
+
+    # The signed-in user's own views (REST). Same ownership, catch-up and cancel rules.
+
+    def _detail(self, order: Order) -> OrderDetailRead:
+        lines = self.session.scalars(select(OrderItem).where(OrderItem.order_id == order.id)
+                                     .order_by(OrderItem.dish_id_snapshot, OrderItem.id)).all()
+        address = order.address_snapshot or {}
+        return OrderDetailRead(
+            id=order.id, status=order.status, restaurant_name=order.restaurant_name,
+            items=[OrderLineRead(name=line.dish_name, quantity=line.quantity,
+                                 line_total=line.unit_price * line.quantity) for line in lines],
+            total=order.total_amount,
+            address=OrderAddressRead(**{key: address.get(key) for key in ("label", "address_line", "city")}),
+            placed_at=order.created_at, estimated_delivery_at=estimated_delivery_at(order.created_at),
+            next_status_at=next_status_at(order.created_at, order.status),
+            status_history=[OrderStatusRead(status=row.status, created_at=row.created_at)
+                            for row in self._history(order)])
+
+    def order_detail(self, request: OrderRequest | dict) -> OrderDetailRead:
+        with self.session.begin_nested():
+            order = self._owned_order(request)
+            self._advance(order, self.clock())
+            return self._detail(order)
+
+    def order_details(self, *, active: bool = False, limit: int = 20) -> list[OrderDetailRead]:
+        """Newest first. `active` keeps orders that are neither delivered nor cancelled."""
+        with self.session.begin_nested():
+            orders = self.session.scalars(select(Order).where(Order.user_id == self.user.id)
+                .order_by(Order.created_at.desc(), Order.id.desc()).with_for_update()
+                .execution_options(populate_existing=True)).all()
+            now = self.clock()
+            for order in orders:
+                self._advance(order, now)
+            if active:
+                orders = [order for order in orders if order.status not in TERMINAL_STATUSES]
+            return [self._detail(order) for order in orders[:limit]]
+
+    def cancel_order_detail(self, request: OrderRequest | dict) -> OrderDetailRead:
+        """The user's own Cancel button: the existing cancel rules, then the full view."""
+        self.cancel_order(request)
+        return self.order_detail(request)
