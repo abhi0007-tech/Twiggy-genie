@@ -22,3 +22,11 @@ def due_transitions(placed_at: datetime, now: datetime) -> list[tuple[str, datet
 def estimated_delivery_at(placed_at: datetime) -> datetime:
     """The simulator's delivery deadline, separate from commerce travel/prep ETA."""
     return placed_at + timedelta(seconds=TIMELINE[-1][0])
+
+
+def next_status_at(placed_at: datetime, status: str) -> datetime | None:
+    """When the simulator moves this order to its next stage; None once delivered or cancelled."""
+    if status in TERMINAL_STATUSES:
+        return None
+    stages = [name for _, name in TIMELINE]
+    return placed_at + timedelta(seconds=TIMELINE[stages.index(status) + 1][0])
