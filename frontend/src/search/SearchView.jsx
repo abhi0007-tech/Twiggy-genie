@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { catalogueApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
-import { useCart } from '../cart/context.js'
 import { BrandIcon } from '../components/brand/Brand.jsx'
 import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
+import { AddTargetToggle } from '../groups/GroupSection.jsx'
+import useAddDish from '../groups/useAddDish.js'
 import { minutes, rupees } from '../format.js'
-import { SEARCH_LIMIT, VEG_LABELS, addDish, canAdd, groupByRestaurant, loadErrorMessage, safetyNote, searchFilters, SETUP_CODES } from './logic.js'
+import { SEARCH_LIMIT, VEG_LABELS, canAdd, groupByRestaurant, loadErrorMessage, safetyNote, searchFilters, SETUP_CODES } from './logic.js'
 
 // Names come from the dataset and are rendered as React text only (escaped).
 // Neither dishes nor restaurants carry descriptions in these responses.
@@ -46,15 +47,16 @@ function SetupLink() {
 }
 
 function DishRow({ dish, restaurant, locked }) {
-  const cart = useCart()
+  // My cart, or the group order while "Adding to: Group" is on.
+  const adder = useAddDish()
   const [feedback, setFeedback] = useState(null)
   const note = safetyNote(dish.safety)
   const addable = canAdd(dish, restaurant)
-  const busy = cart.pending?.dishId === dish.id
+  const busy = adder.isAdding(dish.id)
 
   async function onAdd() {
     setFeedback(null)
-    const outcome = await addDish(dish.id, cart)
+    const outcome = await adder.add(dish.id)
     if (!outcome.skipped) setFeedback(outcome)
   }
 
@@ -84,9 +86,9 @@ function DishRow({ dish, restaurant, locked }) {
           <Button
             size="sm"
             onClick={onAdd}
-            disabled={!addable || locked || cart.pending !== null}
+            disabled={!addable || locked || adder.busy}
             loading={busy}
-            aria-label={`Add ${dish.name} to cart`}
+            aria-label={`Add ${dish.name} to ${adder.where === 'group' ? 'the group order' : 'cart'}`}
           >
             Add
           </Button>
@@ -163,6 +165,7 @@ function Menu({ restaurantId, onBack, locked }) {
             {!state.menu.restaurant.is_open ? (
               <p className="mt-2 text-sm text-danger">This restaurant is closed right now, so its dishes can’t be added.</p>
             ) : null}
+            <AddTargetToggle className="mt-3" />
           </div>
           {state.menu.items.length ? (
             <ul className="divide-y divide-line" aria-label={`Dishes at ${state.menu.restaurant.name}`}>

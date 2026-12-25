@@ -3,6 +3,8 @@ import { useAuth } from '../auth/context.js'
 import CartPanel from '../cart/CartPanel.jsx'
 import { useCart } from '../cart/context.js'
 import CartProvider from '../cart/CartProvider.jsx'
+import GroupProvider from '../groups/GroupProvider.jsx'
+import GroupSection from '../groups/GroupSection.jsx'
 import { requestLimits } from '../cart/limits.js'
 import ChatThread from '../chat/ChatThread.jsx'
 import NewChatDialog from '../chat/NewChatDialog.jsx'
@@ -84,9 +86,13 @@ function Workspace({ profile, addresses }) {
   const hasConversation = chat.messages.length > 0 || chat.conversationId !== null
   const sheetState = sheetButton({ cart: cart.cart, order: tracked })
   const panel = onItsWay ? (
-    <TrackingPanel key={tracked.id} tracking={tracking} />
+    <>
+      <GroupSection />
+      <TrackingPanel key={tracked.id} tracking={tracking} />
+    </>
   ) : (
     <>
+      <GroupSection />
       {tracked ? <OrderDoneBanner tracking={tracking} /> : null}
       <CartPanel
         profile={profile}
@@ -169,7 +175,9 @@ export default function WorkspacePage() {
   if (data.status === 'error') return <PageError title="Couldn't load your workspace" error={data.error} onRetry={data.reload} />
   return (
     <CartProvider>
-      <Workspace profile={data.profile} addresses={data.addresses} />
+      <GroupProvider>
+        <Workspace profile={data.profile} addresses={data.addresses} />
+      </GroupProvider>
     </CartProvider>
   )
 }
