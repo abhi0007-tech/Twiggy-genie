@@ -15,12 +15,13 @@ only runs saved in `evals/results/` used the real model.
 | M5 Code guardrails (allergens, diet, re-ask above ₹2,000, injected text ignored) | Done | `test_guardrails.py`, `test_guardrails_catalogue.py`, `test_place_order.py` (`HIGH_VALUE`), `test_approval.py::test_warnings_need_a_second_exact_yes_then_the_stored_codes_are_acknowledged`, `test_agent_attacks.py::test_text_hidden_in_injected_restaurant_descriptions_never_reaches_the_model`. Recorded runs: 0 constraint violations. |
 | M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents in `evals/results/2026-12-23T074745Z_gemini-3.5-flash-lite.md`: 30/40 strict, 35/40 adjusted, 0 violations, 4.26 tool calls, 26.85 s, $0.3248 at list price. Rerun of the failed cases: `evals/results/2026-12-23T080757Z_gemini-3.5-flash-lite_rerun-failed.md`. Runner: `test_eval_runner.py`. |
 | G1 Streaming chat with a visible tool trace | Done | Backend: `test_chat_stream.py` (SSE events, heartbeat, no confirmation id in the stream). Web chat and tool trace: built, not yet checked in a browser. |
-| G2 Preference memory | Partial | The saved profile (diet, allergies, default budget) applies to every turn. An allergy said in chat can be saved to the profile after the user approves (`test_approval.py`). Nothing else is remembered between chats. |
+| G2 Preference memory | Partial | The saved profile (diet, allergies, default budget) applies to every turn. An allergy said in chat can be saved to the profile after the user approves (`test_approval.py`). Genie's context names the last three orders (restaurant and dish names only; `test_agent_context.py`), built, not yet verified live. The empty chat lists recent orders with Order again, which adds each dish through the normal cart checks (`test_orders_api.py` for the dish ids). |
 | G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel, reconnect and cancel: built, not yet checked in a browser. |
-| Bonus: voice | Not built | |
+| Bonus: voice | Built, not yet checked live | The microphone uses the browser's speech recognition (Chrome and Edge). The transcript goes into the message box for editing and is never sent automatically. Read aloud is a button the user presses. |
 | Bonus: Hinglish | Partial | Built, not yet verified live: guidance to the model and scripted cases (`evals/custom_cases/hinglish.json`, `test_eval_scenarios.py`). No recorded real-model run. |
 | Bonus: group orders | Not built | |
-| Bonus: time or weather suggestions | Not built | |
+| Bonus: time suggestions | Built | `GET /api/suggestions` (`test_suggestions.py`): rule-based by cuisine using India time and the restaurant's opening hours, through the same catalogue safety rules as search. Because of the dataset's opening hours, breakfast picks only appear from 10:00 to 11:00 and late-night picks from 23:00 to 02:00. Genie's context also gets the India time of day (`test_agent_context.py`), built, not yet verified live. |
+| Bonus: weather suggestions | Not built | |
 
 The in-chat approval card (Review order, Confirm, Decline, warning boxes) is
 built, not yet checked in a browser; its server side is covered by
@@ -1055,6 +1056,8 @@ Run these from the repository root with `.env` set. Real runs use the model in
 .\.venv\Scripts\python.exe -m evals.run_evals --custom --model fake
 ```
 
+The fake-model run of the 40 intents (34 of 40 strict, 40 of 40 adjusted, 0 violations) only checks that the runner and scoring work; the real-model run is the one that measures Genie.
+
 **Custom scenarios** (`evals/custom_cases/`, run with `--custom`)
 
 These are reported separately from the 40 intents, by category. Each scenario is
@@ -1377,7 +1380,7 @@ development Neon checks:
 .\.venv\Scripts\python.exe -m pytest backend/tests --run-neon -q -W error --tb=short
 ```
 
-The full suite takes about 27 minutes against the Neon database and needs a stable network. The last full run passed: 850 tests in about 27 minutes.
+The full suite needs a stable network to the Neon database. The last full run passed: 1,000 tests across 38 files, run file by file with Neon enabled. Files added since then (`test_agent_context.py`, `test_suggestions.py`) were run individually.
 
 If Windows denies access to pytest's system temporary directory, pass a fresh
 workspace-local directory with `--basetemp`:
