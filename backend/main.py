@@ -10,6 +10,7 @@ from backend.api.auth import router as auth_router
 from backend.api.cart import router as cart_router
 from backend.api.catalogue import router as catalogue_router
 from backend.api.chat import router as chat_router
+from backend.api.groups import router as groups_router
 from backend.api.eval import router as eval_router
 from backend.api.orders import router as orders_router
 from backend.api.profile import router as profile_router
@@ -65,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(profile_router)
     app.include_router(eval_router)
     app.include_router(orders_router)
+    app.include_router(groups_router)
     app.include_router(chat_router)
 
     @app.get("/health")

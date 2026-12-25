@@ -103,3 +103,21 @@ Cart versions are now advanced by `backend.services.cart`, which also implements
 persistent limits and rollback-atomic item changes. The service does not commit;
 its caller owns the outer transaction. Review both revisions before running
 `alembic upgrade head` in a fresh development database.
+
+## Group orders: 0003_group_orders
+
+The third revision adds three tables and changes no existing table. The
+application table count becomes 16.
+
+| Table | Stored state and constraints |
+| --- | --- |
+| `groups` | Host user, unique 6-character uppercase code (`^[A-Z0-9]{6}$`), optional single restaurant, status OPEN/MOVED/CLOSED, `expires_at` after `created_at` (the service sets two hours). |
+| `group_members` | (`group_id`, `user_id`) primary key, so a user joins a group once; `seat` (join order, 1 is the host, unique per group) and `joined_at`. Indexed by user. Labels such as "Guest 2" come from the seat; no name or email is stored or sent. |
+| `group_items` | Member, dish and quantity 1–20, unique per group, member and dish. A composite foreign key to `group_members` removes a member's lines when they leave. |
+
+"One open group per user", one restaurant per group, the effective diet and
+allergen rules, and expiry are enforced in `backend.services.groups`, not by
+constraints. Group rows never feed checkout: the host's move adds dishes through
+`CartService`, and orders are still placed only from a cart preview. The
+revision was applied to development Neon with `alembic upgrade head` (from
+`0002_cart_eta_source`); no downgrade was run there.
