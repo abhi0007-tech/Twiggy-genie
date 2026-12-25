@@ -59,7 +59,16 @@ export function asSearch(value) {
   return { ...value, city: text(value.city) ?? 'your city', items }
 }
 
-/** GET /api/suggestions: {bucket, label, dishes} with the same dish shape as search. */
+const WEATHER_CONDITIONS = new Set(['rain', 'hot', 'cold', 'normal'])
+
+/** The suggestions' weather: {condition, temp_c} or null. Anything unclear is null, which only hides the weather line. */
+function weather(value) {
+  if (!isObject(value) || !WEATHER_CONDITIONS.has(value.condition)) return null
+  if (typeof value.temp_c !== 'number' || !Number.isFinite(value.temp_c)) return null
+  return { condition: value.condition, temp_c: Math.round(value.temp_c) }
+}
+
+/** GET /api/suggestions: {bucket, label, dishes, weather} with the same dish shape as search. */
 export function asSuggestions(value) {
   if (!isObject(value) || !Array.isArray(value.dishes) || text(value.label) === null) throw unexpected()
   const dishes = []
@@ -68,7 +77,7 @@ export function asSuggestions(value) {
     const found = dish(item)
     if (place && found) dishes.push({ ...found, restaurant: place })
   }
-  return { ...value, bucket: text(value.bucket), label: text(value.label), dishes }
+  return { ...value, bucket: text(value.bucket), label: text(value.label), dishes, weather: weather(value.weather) }
 }
 
 /** GET /api/restaurants/{id}/menu */

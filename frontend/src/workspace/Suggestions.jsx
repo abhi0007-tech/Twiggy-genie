@@ -7,6 +7,7 @@ import { rupees } from '../format.js'
 import { AddTargetToggle } from '../groups/GroupSection.jsx'
 import useAddDish from '../groups/useAddDish.js'
 import { VEG_LABELS, canAdd, safetyNote } from '../search/logic.js'
+import { weatherLine } from './picks.js'
 
 const VEG_MARK = { veg: 'border-success text-success', egg: 'border-warning text-warning', nonveg: 'border-danger text-danger' }
 
@@ -106,6 +107,7 @@ export default function Suggestions({ locked = false }) {
       <h2 id="picks-heading" className="text-lg font-bold">
         {state.data.label}
       </h2>
+      {weatherLine(state.data.weather) ? <p className="mt-0.5 text-sm text-muted">{weatherLine(state.data.weather)}</p> : null}
       <AddTargetToggle className="mt-2" />
       <ul className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {dishes.slice(0, 8).map((dish) => (
