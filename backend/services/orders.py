@@ -118,7 +118,7 @@ class OrderService:
         address = order.address_snapshot or {}
         return OrderDetailRead(
             id=order.id, status=order.status, restaurant_name=order.restaurant_name,
-            items=[OrderLineRead(name=line.dish_name, quantity=line.quantity,
+            items=[OrderLineRead(dish_id=line.dish_id_snapshot, name=line.dish_name, quantity=line.quantity,
                                  line_total=line.unit_price * line.quantity) for line in lines],
             total=order.total_amount,
             address=OrderAddressRead(**{key: address.get(key) for key in ("label", "address_line", "city")}),
