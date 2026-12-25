@@ -4,20 +4,31 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
-from backend.api.suggestions import suggestion_clock
+from backend.api.suggestions import suggestion_clock, suggestion_weather
 from backend.auth import create_access_token
 from backend.config import Settings
 from backend.models import Address, Dish, Restaurant, User, UserProfile
 from backend.services import suggestions
+from backend.services import weather as weather_module
 from backend.services.suggestions import (
     BREAKFAST_KEYWORDS, CUISINE_BUCKETS, bucket_cuisines, fits_bucket, pick, suggest_dishes,
 )
+from backend.services.weather import CITY_COORDINATES, Weather, WeatherSource, classify, parse
 from backend.tests.test_auth import auth_context
 
 
 PATH = "/api/suggestions"
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """No test in this file may reach Open-Meteo."""
+    def refuse(*_, **__):
+        raise AssertionError("Tests must not call the weather API.")
+    monkeypatch.setattr(weather_module.httpx, "get", refuse)
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -200,8 +211,9 @@ def suggest_client(db, monkeypatch):
         headers = [{"Authorization": f"Bearer {create_access_token(person.id, settings)}"}
                    for person in (user, bare)]
 
-        def get(now, who=0):
+        def get(now, who=0, weather=None):
             client.app.dependency_overrides[suggestion_clock] = lambda: now
+            client.app.dependency_overrides[suggestion_weather] = lambda: (lambda city: weather)
             return client.get(PATH, headers=headers[who])
 
         yield get, prefix
@@ -250,7 +262,7 @@ class TestSuggestionsAPI:
         body = get(at(0, 30)).json()
         assert (body["bucket"], ours(body, prefix)) == ("late_night", ["0 Hakka Noodles"])
         assert {item["restaurant"]["cuisine"] for item in body["dishes"]} <= {"Biryani", "Chinese", "Street Food"}
-        assert get(at(3)).json() == {"bucket": "late_night", "label": "Picks for late night", "dishes": []}
+        assert get(at(3)).json() == {"bucket": "late_night", "label": "Picks for late night", "dishes": [], "weather": None}
 
     def test_shape_matches_search_and_hides_descriptions(self, suggest_client):
         get, _ = suggest_client
@@ -262,8 +274,158 @@ class TestSuggestionsAPI:
                              "prep_minutes", "delivery_minutes", "safety", "restaurant"}
         assert set(item["restaurant"]) == {"id", "name", "city", "cuisine", "rating", "is_open"}
 
+    def test_weather_mode_over_http_keeps_allergens_out(self, suggest_client):
+        get, prefix = suggest_client
+        body = get(at(12), weather=Weather("hot", 34)).json()
+        assert body["weather"] == {"condition": "hot", "temp_c": 34}
+        assert body["label"] == "Hot day picks"
+        cuisines = [item["restaurant"]["cuisine"] for item in body["dishes"]]
+        preferred = [c in {"Desserts", "Healthy", "South Indian"} for c in cuisines]
+        assert sum(preferred) >= 3 and preferred == sorted(preferred, reverse=True)
+        assert "0 Masala Dosa" not in ours(body, prefix)  # Peanut: blocked for this user, weather or not.
+        assert all("peanut" not in item["allergens"] and item["veg_type"] == "veg" for item in body["dishes"])
+        unknown = get(at(12), weather=None).json()
+        assert unknown["weather"] is None and unknown["label"] == "Picks for lunch"
+
     def test_user_without_address_gets_the_catalogue_error(self, suggest_client):
         get, _ = suggest_client
         response = get(at(12), who=1)
         assert response.status_code == 404
         assert response.json()["detail"]["code"] == "ADDRESS_REQUIRED"
+
+
+# Weather: classes, parsing, the cache and fallbacks (offline, the HTTP call is replaced).
+
+@pytest.mark.parametrize("temp,rain,code,expected", [
+    (28, 0.0, 3, "normal"), (32, 0.0, 0, "hot"), (31.9, 0.0, 0, "normal"), (18, 0.0, 1, "cold"),
+    (18.1, 0.0, 1, "normal"), (25, 0.2, 3, "rain"), (34, 0.0, 61, "rain"), (16, 0.0, 53, "rain"),
+    (30, 0.0, 95, "rain"), (30, 0.0, 81, "rain"), (30, 0.0, 45, "normal"),
+])
+def test_weather_classes(temp, rain, code, expected):
+    assert classify(temp, rain, code) == expected
+
+
+def reply(temp=28.5, rain=0.0, code=3):
+    return {"current": {"time": "2026-12-25T17:45", "temperature_2m": temp, "precipitation": rain, "weather_code": code}}
+
+
+def test_parse_the_open_meteo_reply():
+    assert parse(reply()) == Weather("normal", 28)
+    assert parse(reply(temp=33.6)) == Weather("hot", 34)
+    for bad in (None, {}, {"current": None}, reply(temp=None), reply(temp="28"), reply(rain=True),
+                reply(temp=float("nan")), reply(code=None), [], "text"):
+        assert parse(bad) is None
+
+
+class FakeHttp:
+    def __init__(self, *results):
+        self.results = list(results)
+        self.calls = []
+
+    def __call__(self, params):
+        self.calls.append(params)
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+def test_weather_is_cached_per_city_for_fifteen_minutes():
+    clock = [1000.0]
+    http = FakeHttp(reply(temp=33), reply(temp=17), reply(temp=25))
+    source = WeatherSource(get=http, clock=lambda: clock[0])
+    assert source("Pune") == Weather("hot", 33) and source("Pune") == Weather("hot", 33)
+    assert len(http.calls) == 1  # One call for two requests.
+    assert http.calls[0] == {"latitude": 18.51, "longitude": 73.87, "current": "temperature_2m,precipitation,weather_code"}
+    assert source("Delhi") == Weather("cold", 17) and len(http.calls) == 2  # Each city has its own entry.
+    clock[0] += 15 * 60 - 1
+    assert source("Pune") == Weather("hot", 33) and len(http.calls) == 2
+    clock[0] += 1
+    assert source("Pune") == Weather("normal", 25) and len(http.calls) == 3
+
+
+@pytest.mark.parametrize("failure", [
+    httpx.TimeoutException("slow"), httpx.ConnectError("down"), ValueError("not json"), RuntimeError("other"),
+])
+def test_weather_failure_or_timeout_means_none_and_is_retried_after_a_minute(failure):
+    clock = [0.0]
+    http = FakeHttp(failure, reply(temp=20))
+    source = WeatherSource(get=http, clock=lambda: clock[0])
+    assert source("Mumbai") is None and source("Mumbai") is None and len(http.calls) == 1
+    clock[0] += 60
+    assert source("Mumbai") == Weather("normal", 20) and len(http.calls) == 2
+
+
+def test_unknown_city_has_no_weather_and_makes_no_call():
+    http = FakeHttp()
+    assert WeatherSource(get=http)("Kolkata") is None and http.calls == []
+    assert set(CITY_COORDINATES) == {"Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"}
+
+
+def test_the_real_http_call_uses_a_three_second_timeout(monkeypatch):
+    seen = {}
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return reply()
+
+    def fake_get(url, params, timeout):
+        seen.update(url=url, params=params, timeout=timeout)
+        return Response()
+
+    monkeypatch.setattr(weather_module.httpx, "get", fake_get)
+    assert weather_module.http_get({"latitude": 1}) == reply()
+    assert seen == {"url": "https://api.open-meteo.com/v1/forecast", "params": {"latitude": 1}, "timeout": 3.0}
+
+
+def weather_rows():
+    rows = []
+    for index, cuisine in enumerate(("North Indian", "North Indian", "Seafood", "Healthy", "Healthy", "South Indian")):
+        place = restaurant(f"W{index}", cuisine, rating=str(4.9 - index / 10))
+        rows += [(dish(f"W{index}a", f"Dish {index}a"), place), (dish(f"W{index}b", f"Dish {index}b"), place)]
+    peanut = restaurant("WP", "Healthy", rating="5.0")
+    rows.append((dish("WPa", "Peanut Bowl", allergens=["peanut"]), peanut))
+    return rows
+
+
+def suggest_with(monkeypatch, weather, rows=None, hour=12):
+    profile = SimpleNamespace(diet="veg", allergens=["peanut"])
+    address = SimpleNamespace(city="Pune", lat=0, lng=0)
+    monkeypatch.setattr(suggestions, "user_context", lambda *_: (profile, address))
+    data = weather_rows() if rows is None else rows
+    session = SimpleNamespace(execute=lambda statement: SimpleNamespace(all=lambda: data))
+    return suggest_dishes(session, uuid4(), SETTINGS, now=at(hour),
+                          weather_for=weather if callable(weather) else (lambda city: weather))
+
+
+def test_weather_mode_puts_preferred_cuisines_first_and_keeps_the_safety_filter(monkeypatch):
+    result = suggest_with(monkeypatch, Weather("hot", 34))
+    assert result.label == "Hot day picks" and result.weather.model_dump() == {"condition": "hot", "temp_c": 34}
+    cuisines = [item.restaurant.cuisine for item in result.dishes]
+    assert cuisines[:6] == ["Healthy"] * 4 + ["South Indian"] * 2
+    assert "Peanut Bowl" not in names(result.dishes)  # The allergen stays excluded in weather mode.
+    assert len(result.dishes) == 8
+
+
+def test_weather_without_three_matches_keeps_the_time_result(monkeypatch):
+    plain = suggest_with(monkeypatch, None)
+    assert plain.label == "Picks for lunch" and plain.weather is None
+    # Two North Indian dishes and the rest Seafood and Healthy: cold weather finds only two matches.
+    few = [row for row in weather_rows() if row[1].id in {"W0", "W2", "W3", "W4"}]
+    cold = suggest_with(monkeypatch, Weather("cold", 16), rows=few)
+    assert cold.label == "Picks for lunch" and cold.weather.condition == "cold"
+    normal = suggest_with(monkeypatch, Weather("normal", 26))
+    assert normal.label == "Picks for lunch" and names(normal.dishes) == names(plain.dishes)
+    assert normal.weather.model_dump() == {"condition": "normal", "temp_c": 26}
+
+
+def test_rain_label_and_a_failing_lookup(monkeypatch):
+    rain = suggest_with(monkeypatch, Weather("rain", 24))  # Four North Indian dishes: enough for rain.
+    assert rain.label == "Rainy day picks" and [i.restaurant.cuisine for i in rain.dishes[:4]] == ["North Indian"] * 4
+    def broken(city):
+        raise RuntimeError("weather down")
+    result = suggest_with(monkeypatch, broken)
+    assert result.weather is None and result.label == "Picks for lunch"
