@@ -59,6 +59,18 @@ export function asSearch(value) {
   return { ...value, city: text(value.city) ?? 'your city', items }
 }
 
+/** GET /api/suggestions: {bucket, label, dishes} with the same dish shape as search. */
+export function asSuggestions(value) {
+  if (!isObject(value) || !Array.isArray(value.dishes) || text(value.label) === null) throw unexpected()
+  const dishes = []
+  for (const item of value.dishes) {
+    const place = restaurant(item?.restaurant)
+    const found = dish(item)
+    if (place && found) dishes.push({ ...found, restaurant: place })
+  }
+  return { ...value, bucket: text(value.bucket), label: text(value.label), dishes }
+}
+
 /** GET /api/restaurants/{id}/menu */
 export function asMenu(value) {
   const place = restaurant(value?.restaurant)
@@ -91,7 +103,14 @@ export function asCart(value) {
 }
 
 const lineItems = (value) =>
-  objects(value).map((item) => ({ ...item, name: text(item.name) ?? 'Dish', quantity: count(item.quantity), line_total: amount(item.line_total) }))
+  objects(value).map((item) => ({
+    ...item,
+    // The ordered dish, for Order again; null when the reply has none.
+    dish_id: text(item.dish_id),
+    name: text(item.name) ?? 'Dish',
+    quantity: count(item.quantity),
+    line_total: amount(item.line_total),
+  }))
 
 const address = (value) =>
   isObject(value) ? { label: text(value.label), address_line: text(value.address_line), city: text(value.city) } : null

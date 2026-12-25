@@ -2,7 +2,7 @@
 // from the bearer token; no call sends a user ID. Each reply is checked by shapes.js
 // before it reaches a screen.
 import { ApiError, eventStream, request } from './client.js'
-import { asAddresses, asCart, asChatResponse, asConversation, asMenu, asOrder, asOrders, asProfile, asSearch, asTokens } from './shapes.js'
+import { asAddresses, asCart, asChatResponse, asConversation, asMenu, asOrder, asOrders, asProfile, asSearch, asSuggestions, asTokens } from './shapes.js'
 
 /** @typedef {import('./contract.js').AuthTokens} AuthTokens */
 
@@ -44,6 +44,11 @@ export const catalogueApi = {
   /** GET /api/restaurants/{id}/menu */
   menu: (token, restaurantId, addressId) =>
     request(`/api/restaurants/${path(restaurantId)}/menu`, { token, query: { address_id: addressId } }).then(asMenu),
+}
+
+export const suggestionsApi = {
+  /** GET /api/suggestions: up to 8 dishes for the India time of day. 404 PROFILE_REQUIRED or ADDRESS_REQUIRED. */
+  get: (token, { signal } = {}) => request('/api/suggestions', { token, signal }).then(asSuggestions),
 }
 
 // backend/api/cart.py. Bodies never carry limit fields; limits change only through

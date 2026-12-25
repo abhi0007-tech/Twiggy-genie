@@ -120,7 +120,13 @@ function Workspace({ profile, addresses }) {
                 approval={{ active: chat.activeApproval, deciding: chat.deciding, onConfirm: chat.approve, onDecline: chat.decline }}
               />
             ) : (
-              <EmptyChat profile={profile} onStarter={send} disabled={chat.running} />
+              <EmptyChat
+                profile={profile}
+                onStarter={send}
+                disabled={chat.running}
+                onReview={reviewOrder}
+                reviewDisabled={chat.activeApproval !== null || onItsWay}
+              />
             )}
           </div>
           <Composer
