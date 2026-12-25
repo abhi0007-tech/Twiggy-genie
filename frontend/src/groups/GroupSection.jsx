@@ -218,18 +218,47 @@ function Member({ member, busy, onSet }) {
   )
 }
 
+const CONFIRM = {
+  close: { question: 'Close this group order for everyone? Their dishes won’t be ordered.', yes: 'Yes, close it' },
+  leave: { question: 'Leave this group order? Your dishes will be removed from it.', yes: 'Yes, leave' },
+}
+
+/** The second step for Close group and Leave, so one press never ends it. */
+export function ConfirmEnd({ kind, loading, onYes, onNo }) {
+  const text = CONFIRM[kind]
+  return (
+    <div className="mt-3 rounded-field border border-line bg-white p-3" role="group" aria-label={text.question}>
+      <p className="text-sm font-semibold">{text.question}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button size="sm" variant="danger" onClick={onYes} loading={loading}>
+          {text.yes}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={onNo} disabled={loading} autoFocus>
+          Keep the group order
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function GroupPanel() {
   const group = useGroupOrder()
   const view = group.group
   const host = isHost(view)
   const busy = group.pending !== null
   const [result, setResult] = useState(null)
+  const [confirming, setConfirming] = useState(null)
   const until = clockTime(view.expires_at)
 
   async function act(action) {
     setResult(null)
     const outcome = await action()
     if (!outcome.ok && !outcome.skipped) setResult(outcome)
+  }
+
+  async function end(kind) {
+    await act(kind === 'close' ? group.close : group.leave)
+    setConfirming(null)
   }
 
   return (
@@ -256,16 +285,19 @@ function GroupPanel() {
             <Button size="sm" onClick={() => act(group.move)} loading={group.pending === 'move'} disabled={busy}>
               Move to cart
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => act(group.close)} loading={group.pending === 'close'} disabled={busy}>
+            <Button size="sm" variant="secondary" onClick={() => setConfirming('close')} disabled={busy || confirming !== null}>
               Close group
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="secondary" onClick={() => act(group.leave)} loading={group.pending === 'leave'} disabled={busy}>
+          <Button size="sm" variant="secondary" onClick={() => setConfirming('leave')} disabled={busy || confirming !== null}>
             Leave
           </Button>
         )}
       </div>
+      {confirming ? (
+        <ConfirmEnd kind={confirming} loading={group.pending === confirming} onYes={() => end(confirming)} onNo={() => setConfirming(null)} />
+      ) : null}
       {result ? <ActionError result={result} /> : null}
       {group.pollNote ? (
         <p className="mt-2 text-xs text-muted" role="status">
