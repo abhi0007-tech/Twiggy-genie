@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { BrandIcon } from '../components/brand/Brand.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
+import useReadAloud from '../voice/useReadAloud.js'
 import ApprovalCard from './ApprovalCard.jsx'
 import ToolTrace from './ToolTrace.jsx'
 
@@ -37,20 +38,46 @@ const NOTICE_TONES = {
   error: 'border-danger/30 bg-danger-pale text-danger',
 }
 
+/** Read one Genie message aloud, only when pressed; press again to stop. */
+function ReadAloud({ id, text, reader }) {
+  if (!reader?.supported || !text) return null
+  const reading = reader.readingId === id
+  return (
+    <button
+      type="button"
+      onClick={() => (reading ? reader.stop() : reader.read(id, text))}
+      aria-pressed={reading}
+      className="mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-field px-2 text-xs font-semibold text-muted hover:bg-brand-pale hover:text-brand-deep pointer-coarse:min-h-11"
+    >
+      <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        {reading ? (
+          <rect x="5.5" y="5.5" width="9" height="9" rx="1.5" />
+        ) : (
+          <path d="M3.5 8v4h3l4 3.5v-11l-4 3.5h-3ZM13.5 7.5a3.5 3.5 0 0 1 0 5M15.5 5.5a6.5 6.5 0 0 1 0 9" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+      </svg>
+      {reading ? 'Stop reading' : 'Read aloud'}
+    </button>
+  )
+}
+
 /** The result of Confirm or Decline, in plain words. */
-function Notice({ tone, text }) {
+function Notice({ id, tone, text, reader }) {
   return (
     <li className="flex items-start gap-3">
       <BrandIcon className="mt-0.5 size-9 shrink-0" />
-      <p role={tone === 'error' ? 'alert' : undefined} className={`rounded-field border px-3 py-2 text-[15px] ${NOTICE_TONES[tone] ?? NOTICE_TONES.info}`}>
-        <span className="sr-only">Genie: </span>
-        {text}
-      </p>
+      <div className="min-w-0">
+        <p role={tone === 'error' ? 'alert' : undefined} className={`rounded-field border px-3 py-2 text-[15px] ${NOTICE_TONES[tone] ?? NOTICE_TONES.info}`}>
+          <span className="sr-only">Genie: </span>
+          {text}
+        </p>
+        <ReadAloud id={id} text={text} reader={reader} />
+      </div>
     </li>
   )
 }
 
-function GenieMessage({ turn, approval }) {
+function GenieMessage({ id, turn, approval, reader }) {
   return (
     <li className="flex items-start gap-3">
       <BrandIcon className="mt-0.5 size-9 shrink-0" />
@@ -58,6 +85,7 @@ function GenieMessage({ turn, approval }) {
         <span className="sr-only">Genie: </span>
         <ToolTrace steps={turn.trace} />
         {turn.text ? <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{turn.text}</p> : null}
+        {turn.status !== 'running' ? <ReadAloud id={id} text={turn.text} reader={reader} /> : null}
         {turn.status === 'running' && !turn.text ? (
           <p className="inline-flex items-center gap-2 text-sm text-muted">
             <Spinner className="size-4 text-brand-strong" />
@@ -90,6 +118,7 @@ function GenieMessage({ turn, approval }) {
 
 export default function ChatThread({ messages, running, approval }) {
   const end = useRef(null)
+  const reader = useReadAloud()
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [messages])
@@ -99,8 +128,10 @@ export default function ChatThread({ messages, running, approval }) {
       <ol role="log" aria-label="Conversation with Genie" aria-live="polite" aria-relevant="additions" className="space-y-6">
         {messages.map((message) => {
           if (message.role === 'user') return <UserMessage key={message.id} text={message.text} />
-          if (message.role === 'notice') return <Notice key={message.id} tone={message.tone} text={message.text} />
-          return <GenieMessage key={message.id} turn={message.turn} approval={approval} />
+          if (message.role === 'notice') {
+            return <Notice key={message.id} id={message.id} tone={message.tone} text={message.text} reader={reader} />
+          }
+          return <GenieMessage key={message.id} id={message.id} turn={message.turn} approval={approval} reader={reader} />
         })}
       </ol>
       <p className="sr-only" role="status">

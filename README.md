@@ -1312,6 +1312,8 @@ sign-in page.
   does, and that removes them.
 - The header shows the earliest saved address. There is no address switcher.
 - Chat streams whole messages and tool steps as they happen, not token by token.
+- Voice input and Read aloud depend on browser support (Chrome and Edge), and the
+  browser's own speech service may process the audio.
 
 ## Deploying
 
