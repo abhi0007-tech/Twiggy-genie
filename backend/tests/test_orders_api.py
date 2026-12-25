@@ -32,7 +32,7 @@ def orders_env(chat_env, monkeypatch):
     monkeypatch.setattr(orders_api, "get_session_factory", lambda: session_scope)
     dish = eligible_dishes(session_scope)[0]
 
-    def place(token, quantity=1):
+    def place(token, quantity=1, dish=dish):
         """One order through the user's own buttons: REST cart, Review, Confirm."""
         with session_scope() as session:
             conversation = str(conversations.start_conversation(session, token, settings))

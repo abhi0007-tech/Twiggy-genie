@@ -9,6 +9,7 @@ approval flow in backend/approval runs the stored action instead.
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import re
 from typing import Annotated, Any, TypedDict
@@ -29,10 +30,13 @@ from backend.approval.rules import is_exact_approval
 from backend.config import Settings
 from backend.guardrails import normalize_allergens
 from backend.services import conversations
+from backend.services.orders import OrderService
+from backend.simulator.orders import utc_now
 
 
 MAX_TOOL_ROUNDS = 8
 HISTORY_MESSAGES = 20
+RECENT_ORDERS = 3  # Orders named in the per-turn context (names only).
 SUMMARY_CHARS = 200
 CART_CHANGING_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "replace_cart_item",
                        "tighten_limit", "add_chat_allergy"}
@@ -227,7 +231,8 @@ def _history(rows) -> list[BaseMessage]:
 
 async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *, settings: Settings,
                    model: BaseChatModel, connect: Callable[[str, UUID], Any],
-                   max_rounds: int = MAX_TOOL_ROUNDS) -> AsyncIterator[dict]:
+                   max_rounds: int = MAX_TOOL_ROUNDS,
+                   clock: Callable[[], datetime] = utc_now) -> AsyncIterator[dict]:
     """Run one user message and yield events.
 
     Events: {"type": "conversation"}, {"type": "tool_call", name, args},
@@ -251,11 +256,13 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
             # only while something is pending, is approval. Anything else goes to the model.
             approving = is_exact_approval(message) and store.read_pending(
                 session, user.token, settings, current) is not None
+            # Read only, for the model's context: names of this user's last 3 orders.
+            recent = OrderService(session, user.token, settings).recent_order_names(RECENT_ORDERS)
             conversations.save_message(session, user.token, settings, current, "user", message)
             session.commit()
-            return current, history, allergies, approving
+            return current, history, allergies, approving, recent
 
-    current, history, allergies, approving = await run_in_threadpool(open_turn)
+    current, history, allergies, approving, recent = await run_in_threadpool(open_turn)
     yield {"type": "conversation", "conversation_id": str(current)}
 
     if approving:
@@ -269,7 +276,8 @@ async def run_turn(user: ChatUser, conversation_id: UUID | None, message: str, *
 
     genie: GenieTools = await connect(user.token, current)
     ok, profile, _ = await call_mcp(genie._mcp["get_user_profile"], {})
-    system_prompt = SYSTEM_PROMPT + "\n\n" + context_message(profile if ok else {}, allergies)
+    system_prompt = SYSTEM_PROMPT + "\n\n" + context_message(profile if ok else {}, allergies, now=clock(),
+                                                               recent_orders=recent)
     graph = build_graph(model, genie, system_prompt, max_rounds=max_rounds)
 
     stored: list[tuple[str, str, str | None]] = []

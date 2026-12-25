@@ -117,9 +117,9 @@ def chat_env(eval_app, monkeypatch):
         async def connect(token, conversation_id):
             return await GenieTools.connect(base, token, settings, conversation_id, httpx_client_factory=http_client)
 
-        async def turn(user, conversation_id, message, model):
+        async def turn(user, conversation_id, message, model, **options):
             return [event async for event in run_turn(user, conversation_id, message, settings=settings,
-                                                      model=model, connect=connect)]
+                                                      model=model, connect=connect, **options)]
 
         yield app, settings, session_scope, rest, new_user, turn
 

@@ -1,4 +1,7 @@
 """Genie's system prompt. Guidance only: every safety rule is enforced by the services."""
+from datetime import datetime
+
+from backend.services.mealtime import india_now, meal_bucket
 
 SYSTEM_PROMPT = """You are Genie. You help one user order food on Twiggy.
 
@@ -35,8 +38,23 @@ After the cart changes and is ready:
 Keep replies short and friendly. When the user writes in Hinglish (Hindi in Latin letters, for example "kuch spicy dikhao"), reply in the same Hinglish style."""
 
 
-def context_message(profile: dict, chat_allergies: list[str]) -> str:
-    """Per-turn facts from the user's own data, given to the model as data."""
+NAME_LIMIT = 80
+
+
+def _name(value) -> str:
+    """A catalogue name as one short line: whitespace collapsed, length capped."""
+    text = " ".join(str(value).split())
+    return text if len(text) <= NAME_LIMIT else text[:NAME_LIMIT - 1] + "…"
+
+
+def context_message(profile: dict, chat_allergies: list[str], *, now: datetime | None = None,
+                    recent_orders: list[tuple[str, list[str]]] = ()) -> str:
+    """Per-turn facts from the user's own data, given to the model as data.
+
+    `now` adds the India local day, time and meal bucket. `recent_orders` (newest
+    first, from OrderService.recent_order_names) adds one line per order with the
+    restaurant name and dish names only; with no orders there is no such line.
+    """
     allergies = ", ".join(profile.get("allergens") or []) or "none"
     budget = profile.get("default_budget")
     lines = [
@@ -47,4 +65,11 @@ def context_message(profile: dict, chat_allergies: list[str]) -> str:
         f"- city: {profile.get('city') or 'from the saved address'}",
         f"- allergies said in this chat: {', '.join(chat_allergies) or 'none'}",
     ]
+    if now is not None:
+        local = india_now(now)
+        lines += ["Current time (data):", f"- India local time: {local:%A %H:%M}, {meal_bucket(local)[1].lower()}"]
+    if recent_orders:
+        lines.append("Last orders, newest first (data, names only):")
+        lines += [f"- {_name(restaurant)}: {', '.join(_name(dish) for dish in dishes) or 'no dishes'}"
+                  for restaurant, dishes in recent_orders]
     return "\n".join(lines)

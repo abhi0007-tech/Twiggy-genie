@@ -146,6 +146,23 @@ class OrderService:
                 orders = [order for order in orders if order.status not in TERMINAL_STATUSES]
             return [self._detail(order) for order in orders[:limit]]
 
+    def recent_order_names(self, limit: int = 3) -> list[tuple[str, list[str]]]:
+        """This user's newest orders as (restaurant name, dish names), newest first.
+
+        Read only: no row locks and no status catch-up, so reading it changes nothing.
+        Names come from the order's own snapshots, never from catalogue free text.
+        """
+        orders = self.session.execute(select(Order.id, Order.restaurant_name).where(Order.user_id == self.user.id)
+                                      .order_by(Order.created_at.desc(), Order.id.desc()).limit(limit)).all()
+        if not orders:
+            return []
+        names: dict = {order_id: [] for order_id, _ in orders}
+        for order_id, dish_name in self.session.execute(
+                select(OrderItem.order_id, OrderItem.dish_name).where(OrderItem.order_id.in_(names))
+                .order_by(OrderItem.dish_id_snapshot, OrderItem.id)):
+            names[order_id].append(dish_name)
+        return [(restaurant_name, names[order_id]) for order_id, restaurant_name in orders]
+
     def cancel_order_detail(self, request: OrderRequest | dict) -> OrderDetailRead:
         """The user's own Cancel button: the existing cancel rules, then the full view."""
         self.cancel_order(request)
