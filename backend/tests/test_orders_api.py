@@ -93,7 +93,7 @@ def test_detail_has_items_address_and_history_and_another_user_gets_404(orders_e
     assert set(body) == DETAIL_FIELDS and body["id"] == order and body["status"] == "PREPARING"
     [line] = body["items"]
     assert line["quantity"] == 2 and Decimal(line["line_total"]) == Decimal(body["total"])
-    assert set(line) == {"name", "quantity", "line_total"}
+    assert set(line) == {"dish_id", "name", "quantity", "line_total"}
     assert body["address"] == {"label": "Default", "address_line": None, "city": "Bengaluru"}
     assert [h["status"] for h in body["status_history"]] == ["PLACED", "ACCEPTED", "PREPARING"]
     assert at(body["estimated_delivery_at"]) == at(body["placed_at"]) + timedelta(seconds=150)
@@ -102,6 +102,27 @@ def test_detail_has_items_address_and_history_and_another_user_gets_404(orders_e
         response = method(path, headers=bearer(other))
         assert response.status_code == 404 and response.json()["detail"]["code"] == "ORDER_NOT_FOUND"
     assert rest.get(f"/api/orders/{uuid4()}", headers=bearer(token)).status_code == 404
+
+
+@pytest.mark.neon
+def test_order_lines_carry_the_ordered_dish_id_in_list_detail_and_cancel(orders_env, chat_env):
+    rest, new_user, place, age = orders_env
+    session_scope = chat_env[2]
+    first, second = eligible_dishes(session_scope)[:2]
+    token, _ = new_user()
+    other, _ = new_user()
+    one, two = place(token, dish=first), place(token, quantity=3, dish=second)
+    age(one, 300)
+    age(two, 5)
+    listed = {o["id"]: o for o in rest.get("/api/orders", headers=bearer(token)).json()}
+    assert [(l["dish_id"], l["quantity"]) for l in listed[one]["items"]] == [(first, 1)]
+    assert [(l["dish_id"], l["quantity"]) for l in listed[two]["items"]] == [(second, 3)]
+    detail = rest.get(f"/api/orders/{two}", headers=bearer(token)).json()
+    assert [l["dish_id"] for l in detail["items"]] == [second]
+    cancelled = rest.post(f"/api/orders/{two}/cancel", headers=bearer(token), json={"confirm": True}).json()
+    assert cancelled["status"] == "CANCELLED" and [l["dish_id"] for l in cancelled["items"]] == [second]
+    assert rest.get("/api/orders", headers=bearer(other)).json() == []
+    assert rest.get(f"/api/orders/{two}", headers=bearer(other)).status_code == 404
 
 
 @pytest.mark.neon

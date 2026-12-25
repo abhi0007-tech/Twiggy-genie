@@ -39,6 +39,7 @@ class OrdersRead(BaseModel):
 # Separate from OrderRead, which the MCP tools return and whose schema must not change.
 
 class OrderLineRead(BaseModel):
+    dish_id: str
     name: str
     quantity: int
     line_total: Decimal
