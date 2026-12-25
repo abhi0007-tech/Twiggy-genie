@@ -13,6 +13,7 @@ from backend.database import Base
 EXPECTED_TABLES = {
     "users", "user_profiles", "addresses", "restaurants", "dishes", "carts", "cart_items",
     "order_confirmations", "orders", "order_items", "order_status_history", "conversations", "messages",
+    "groups", "group_members", "group_items",
 }
 
 
@@ -57,7 +58,7 @@ def test_offline_migration_creates_only_expected_tables():
     command.upgrade(config, "head", sql=True)
     sql = config.output_buffer.getvalue()
 
-    assert sql.count("CREATE TABLE ") == 14  # 13 application tables + Alembic bookkeeping.
+    assert sql.count("CREATE TABLE ") == 17  # 16 application tables + Alembic bookkeeping.
     for name in EXPECTED_TABLES:
         assert f"CREATE TABLE {name} (" in sql
     assert "DROP TABLE" not in sql
@@ -66,6 +67,9 @@ def test_offline_migration_creates_only_expected_tables():
     assert "ALTER TABLE carts ADD COLUMN eta_source" in sql
     assert "UPDATE carts SET eta_source = 'request' WHERE eta_limit_minutes IS NOT NULL" in sql
     assert "ck_carts_eta_source" in sql
+    assert "ck_group_items_quantity" in sql and "fk_group_items_member" in sql
+    groups_sql = sql.split("0002_cart_eta_source -> 0003_group_orders")[1]
+    assert groups_sql.count("CREATE TABLE ") == 3 and "ALTER TABLE" not in groups_sql and "DROP" not in groups_sql
 
 
 @pytest.mark.parametrize("app_env", ["production", "staging", "test"])

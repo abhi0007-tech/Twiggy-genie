@@ -19,7 +19,7 @@ only runs saved in `evals/results/` used the real model.
 | G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel, reconnect and cancel: built, not yet checked in a browser. |
 | Bonus: voice | Built, not yet checked live | The microphone uses the browser's speech recognition (Chrome and Edge). The transcript goes into the message box for editing and is never sent automatically. Read aloud is a button the user presses. |
 | Bonus: Hinglish | Partial | Built, not yet verified live: guidance to the model and scripted cases (`evals/custom_cases/hinglish.json`, `test_eval_scenarios.py`). No recorded real-model run. |
-| Bonus: group orders | Not built | |
+| Bonus: group orders | Built, not yet checked in a browser | Backend only so far: `/api/groups` (`test_groups.py`). A host starts a group, others join with a 6-character code, and everyone adds dishes from one restaurant under the union of all members' allergens and the strictest diet. The host moves the draft into their own cart, and the normal Review and Confirm places one order. No MCP tool, agent or checkout change. |
 | Bonus: time suggestions | Built | `GET /api/suggestions` (`test_suggestions.py`): rule-based by cuisine using India time and the restaurant's opening hours, through the same catalogue safety rules as search. Because of the dataset's opening hours, breakfast picks only appear from 10:00 to 11:00 and late-night picks from 23:00 to 02:00. Genie's context also gets the India time of day (`test_agent_context.py`), built, not yet verified live. |
 | Bonus: weather suggestions | Not built | |
 

@@ -177,6 +177,9 @@ and `order_items` has neither.
 | `order_status_history` | `id`, `order_id`, `status`, `created_at` | One row per stage. The history row id is the SSE event id. |
 | `conversations` | `id`, `user_id`, `chat_allergies` (text[]), `pending_action`, `pending_payload`, `pending_cart_version`, `pending_expires_at`, `pending_used_at` | At most one pending approval per conversation. A check constraint requires the action, payload, cart version and expiry to be set together or all empty; `pending_used_at` is set when the approval is claimed. |
 | `messages` | `id`, `conversation_id`, `role` (system, user, assistant, tool), `content`, `tool_call_id`, `created_at` | Chat history. Only user and assistant rows go back to the model. |
+| `groups` | `id`, `host_user_id`, `code` (unique), `restaurant_id`, `status` (OPEN, MOVED, CLOSED), `expires_at` | A shared group-order draft. Never read by checkout. |
+| `group_members` | (`group_id`, `user_id`) PK, `seat`, `joined_at` | Join order gives the labels Host, Guest 2, Guest 3. |
+| `group_items` | `id`, `group_id`, `user_id`, `dish_id`, `quantity` (1 to 20) | Unique per group, member and dish; removed when the member leaves. |
 
 ## Where each guardrail is enforced
 
@@ -240,6 +243,23 @@ These parts are enforced in code:
   approve.
 - Whether a message is an approval is decided in code before the model runs.
 
+## Group orders
+
+A host starts a group (`POST /api/groups`) and shares its 6-character code;
+others join with it. Each member adds and edits only their own lines, all from
+one restaurant in the host's delivery city. The group's rules are the union of
+every member's saved allergens and the strictest diet (jain, then veg, then
+eggetarian, then nonveg), checked with the same `assess_dish` as search and the
+cart. Lines that a later member's rules block stay visible as blocked. Groups
+expire two hours after creation.
+
+The host's Move to cart needs an empty cart. It adds each unblocked dish through
+`CartService.add_item` with the host's own token, so the host's cart rules apply
+again, and reports anything skipped with its code. From there the normal Review
+order and Confirm place one order. Groups add no MCP tool, the chat agent never
+uses them, and `place_order` and the confirmation id are unchanged. All rules
+are in `backend/services/groups.py`; `backend/api/groups.py` only wraps them.
+
 ## Trade-offs
 
 - **Whole-message streaming.** The chat stream sends each tool step and each
@@ -274,8 +294,8 @@ These parts are enforced in code:
 - Chat-history restore, an address switcher in the header, token-by-token
   streaming.
 - The phone layout with bottom sheets for the cart and tracking panel.
-- A separate menu, order history or MCP setup screen; voice; group orders;
-  weather; payments; a rider map.
+- A separate menu, order history or MCP setup screen; voice; weather;
+  payments; a rider map. Group orders have a backend but no screen yet.
 - A current live deployment. An earlier backend build was deployed to Render and
   passed a public smoke check (health, eval token, MCP tool list, search), but
   the current code and the web app have not been deployed (**NOT VERIFIED**).
