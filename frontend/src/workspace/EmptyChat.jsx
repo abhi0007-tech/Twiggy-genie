@@ -4,6 +4,8 @@ import biryani from '../assets/biryani-hero.webp'
 import paneer from '../assets/paneer-tikka-starter.webp'
 import thali from '../assets/thali-hero.webp'
 import { BrandIcon } from '../components/brand/Brand.jsx'
+import RecentOrders from './RecentOrders.jsx'
+import Suggestions from './Suggestions.jsx'
 
 function starters(profile) {
   // Only the wording adapts to the profile; Genie applies the real rules.
@@ -44,7 +46,7 @@ function ProfileChips({ profile }) {
   )
 }
 
-export default function EmptyChat({ profile, onStarter, disabled = false }) {
+export default function EmptyChat({ profile, onStarter, disabled = false, onReview, reviewDisabled = false }) {
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col items-center px-4 py-10 text-center sm:px-6 lg:py-14">
       <BrandIcon className="size-16 sm:size-20" />
@@ -61,7 +63,8 @@ export default function EmptyChat({ profile, onStarter, disabled = false }) {
           so Genie can respect your diet and allergies.
         </p>
       ) : null}
-      <ul className="mt-8 grid w-full gap-4 sm:grid-cols-3" aria-label="Suggestions">
+      <Suggestions locked={disabled} />
+      <ul className="mt-8 grid w-full gap-4 sm:grid-cols-3" aria-label="Ideas to ask Genie">
         {starters(profile).map((starter) => (
           <li key={starter.text}>
             <button
@@ -86,6 +89,7 @@ export default function EmptyChat({ profile, onStarter, disabled = false }) {
           </li>
         ))}
       </ul>
+      <RecentOrders locked={disabled} onReview={onReview} reviewDisabled={reviewDisabled} />
     </div>
   )
 }
