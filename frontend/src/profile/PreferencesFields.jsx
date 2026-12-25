@@ -111,7 +111,7 @@ export default function PreferencesFields({ value, onChange, errors = {}, disabl
               />
               <span className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-white px-4 text-sm transition-colors peer-checked:border-brand-strong peer-checked:bg-brand-pale peer-checked:font-semibold peer-focus-visible:outline-3 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-strong hover:border-brand-strong">
                 {value.known.includes(allergen.value) ? (
-                  <svg viewBox="0 0 16 16" className="size-3.5 text-brand-strong" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" className="size-3.5 text-brand-deep" aria-hidden="true">
                     <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 ) : null}
