@@ -9,6 +9,7 @@ from backend.database import get_db
 from backend.models import User
 from backend.schemas.suggestions import SuggestionsResponse
 from backend.services.suggestions import suggest_dishes
+from backend.services.weather import weather_source
 
 
 router = APIRouter(tags=["catalogue"])
@@ -19,9 +20,15 @@ def suggestion_clock() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def suggestion_weather():
+    """The weather lookup. A dependency so tests never reach the network."""
+    return weather_source
+
+
 @router.get("/api/suggestions", response_model=SuggestionsResponse)
 def get_suggestions(
     user: User = Depends(get_current_user), session: Session = Depends(get_db),
     settings: Settings = Depends(get_auth_settings), now: datetime = Depends(suggestion_clock),
+    weather=Depends(suggestion_weather),
 ) -> SuggestionsResponse:
-    return suggest_dishes(session, user.id, settings, now=now)
+    return suggest_dishes(session, user.id, settings, now=now, weather_for=weather)
