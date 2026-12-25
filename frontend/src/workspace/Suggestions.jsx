@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { suggestionsApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
-import { useCart } from '../cart/context.js'
 import Button from '../components/ui/Button.jsx'
 import { rupees } from '../format.js'
-import { VEG_LABELS, addDish, canAdd, safetyNote } from '../search/logic.js'
+import { AddTargetToggle } from '../groups/GroupSection.jsx'
+import useAddDish from '../groups/useAddDish.js'
+import { VEG_LABELS, canAdd, safetyNote } from '../search/logic.js'
 
 const VEG_MARK = { veg: 'border-success text-success', egg: 'border-warning text-warning', nonveg: 'border-danger text-danger' }
 
@@ -24,15 +25,15 @@ export function VegMark({ type }) {
 }
 
 function PickCard({ dish, locked }) {
-  const cart = useCart()
+  // The same add flow and messages as search: my cart, or the group order.
+  const adder = useAddDish()
   const [feedback, setFeedback] = useState(null)
   const note = safetyNote(dish.safety)
-  const busy = cart.pending?.dishId === dish.id
+  const busy = adder.isAdding(dish.id)
 
   async function onAdd() {
     setFeedback(null)
-    // The same add flow and messages as search.
-    const outcome = await addDish(dish.id, cart)
+    const outcome = await adder.add(dish.id)
     if (!outcome.skipped) setFeedback(outcome)
   }
 
@@ -50,9 +51,9 @@ function PickCard({ dish, locked }) {
           size="sm"
           fullWidth
           onClick={onAdd}
-          disabled={!canAdd(dish, dish.restaurant) || locked || cart.pending !== null}
+          disabled={!canAdd(dish, dish.restaurant) || locked || adder.busy}
           loading={busy}
-          aria-label={`Add ${dish.name} from ${dish.restaurant.name} to cart`}
+          aria-label={`Add ${dish.name} from ${dish.restaurant.name} to ${adder.where === 'group' ? 'the group order' : 'cart'}`}
         >
           Add
         </Button>
@@ -105,6 +106,7 @@ export default function Suggestions({ locked = false }) {
       <h2 id="picks-heading" className="text-lg font-bold">
         {state.data.label}
       </h2>
+      <AddTargetToggle className="mt-2" />
       <ul className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {dishes.slice(0, 8).map((dish) => (
           <PickCard key={dish.id} dish={dish} locked={locked} />

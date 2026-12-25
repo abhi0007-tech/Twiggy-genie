@@ -144,6 +144,57 @@ export function asOrders(value) {
   })
 }
 
+const GROUP_STATUSES = new Set(['OPEN', 'MOVED', 'CLOSED'])
+
+function groupLine(value) {
+  if (!isObject(value) || text(value.dish_id) === null) return null
+  return {
+    dish_id: text(value.dish_id),
+    name: text(value.name) ?? 'Dish',
+    quantity: count(value.quantity),
+    line_total: amount(value.line_total),
+    // Only an explicit false counts as not blocked, so an unclear reply never looks safe.
+    blocked: value.blocked !== false,
+    blocked_reason: text(value.blocked_reason),
+  }
+}
+
+/**
+ * The group routes (GroupRead). Members carry a label, never a name, email or id.
+ * An unknown status is treated as ended (not OPEN), so nothing can be changed.
+ */
+export function asGroup(value) {
+  if (!isObject(value) || text(value.id) === null || text(value.code) === null || !Array.isArray(value.members)) throw unexpected()
+  const status = text(value.status)
+  return {
+    id: text(value.id),
+    status: GROUP_STATUSES.has(status) ? status : 'CLOSED',
+    code: text(value.code),
+    restaurant_id: text(value.restaurant_id),
+    restaurant_name: text(value.restaurant_name),
+    expires_at: text(value.expires_at),
+    members: objects(value.members).map((member) => ({
+      label: text(member.label) ?? 'Member',
+      is_host: member.is_host === true,
+      is_you: member.is_you === true,
+      lines: Array.isArray(member.lines) ? member.lines.map(groupLine).filter(Boolean) : [],
+      subtotal: amount(member.subtotal),
+    })),
+    total: amount(value.total),
+  }
+}
+
+/** POST /api/groups/{id}/move-to-cart */
+export function asMoveResult(value) {
+  if (!isObject(value) || !Array.isArray(value.added) || !Array.isArray(value.skipped)) throw unexpected()
+  return {
+    added: objects(value.added)
+      .filter((line) => text(line.dish_id) !== null)
+      .map((line) => ({ dish_id: text(line.dish_id), name: text(line.name) ?? 'Dish', quantity: count(line.quantity) })),
+    skipped: objects(value.skipped).map((line) => ({ dish_name: text(line.dish_name) ?? 'Dish', reason: text(line.reason) })),
+  }
+}
+
 /** GET /api/addresses */
 export function asAddresses(value) {
   if (!Array.isArray(value)) throw unexpected()

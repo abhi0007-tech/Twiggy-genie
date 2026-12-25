@@ -2,7 +2,10 @@
 // from the bearer token; no call sends a user ID. Each reply is checked by shapes.js
 // before it reaches a screen.
 import { ApiError, eventStream, request } from './client.js'
-import { asAddresses, asCart, asChatResponse, asConversation, asMenu, asOrder, asOrders, asProfile, asSearch, asSuggestions, asTokens } from './shapes.js'
+import {
+  asAddresses, asCart, asChatResponse, asConversation, asGroup, asMenu, asMoveResult, asOrder, asOrders, asProfile, asSearch,
+  asSuggestions, asTokens,
+} from './shapes.js'
 
 /** @typedef {import('./contract.js').AuthTokens} AuthTokens */
 
@@ -120,4 +123,33 @@ export const ordersApi = {
     request(`/api/orders/${path(orderId)}/cancel`, { method: 'POST', token, body: { confirm: true } }).then(asOrder),
   /** GET /api/orders/{id}/events: `status` events until DELIVERED or CANCELLED, as an async iterator. */
   statusEvents: (token, orderId, { signal } = {}) => eventStream(`/api/orders/${path(orderId)}/events`, { token, signal }),
+}
+
+// backend/api/groups.py. Every rule (effective diet and allergens, one restaurant,
+// quantities 0-20, host-only actions, expiry) is the server's; these only call it.
+export const groupsApi = {
+  /** POST /api/groups (201): start a group; the caller is the host. */
+  create: (token) => request('/api/groups', { method: 'POST', token }).then(asGroup),
+  /** POST /api/groups/join {code} */
+  join: (token, code) => request('/api/groups/join', { method: 'POST', token, body: { code } }).then(asGroup),
+  /** GET /api/groups/current. Resolves to null when not in an open group (404 GROUP_NOT_FOUND). */
+  async current(token, { signal } = {}) {
+    try {
+      return asGroup(await request('/api/groups/current', { token, signal }))
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && error.code === 'GROUP_NOT_FOUND') return null
+      throw error
+    }
+  },
+  /** GET /api/groups/{id} */
+  get: (token, groupId, { signal } = {}) => request(`/api/groups/${path(groupId)}`, { token, signal }).then(asGroup),
+  /** PUT /api/groups/{id}/items/{dish_id} {quantity}: sets the caller's own line, 0 removes it. */
+  setItem: (token, groupId, dishId, quantity) =>
+    request(`/api/groups/${path(groupId)}/items/${path(dishId)}`, { method: 'PUT', token, body: { quantity } }).then(asGroup),
+  /** POST /api/groups/{id}/leave (204), guests only. */
+  leave: (token, groupId) => request(`/api/groups/${path(groupId)}/leave`, { method: 'POST', token }),
+  /** POST /api/groups/{id}/close, host only. */
+  close: (token, groupId) => request(`/api/groups/${path(groupId)}/close`, { method: 'POST', token }).then(asGroup),
+  /** POST /api/groups/{id}/move-to-cart, host only: {added, skipped}. */
+  move: (token, groupId) => request(`/api/groups/${path(groupId)}/move-to-cart`, { method: 'POST', token }).then(asMoveResult),
 }
