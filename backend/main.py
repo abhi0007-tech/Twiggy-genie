@@ -13,6 +13,7 @@ from backend.api.chat import router as chat_router
 from backend.api.eval import router as eval_router
 from backend.api.orders import router as orders_router
 from backend.api.profile import router as profile_router
+from backend.api.suggestions import router as suggestions_router
 from backend.auth import signing_key
 from backend.config import Settings
 from backend.database import get_database_url
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(catalogue_router)
+    app.include_router(suggestions_router)
     app.include_router(cart_router)
     app.include_router(profile_router)
     app.include_router(eval_router)
