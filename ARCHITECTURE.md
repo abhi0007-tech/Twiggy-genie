@@ -288,14 +288,15 @@ are in `backend/services/groups.py`; `backend/api/groups.py` only wraps them.
 
 ## Not built
 
-- Time-of-day suggestions (a planned bonus). There is no code for it.
-- Preference memory beyond allergies. A chat allergy can be saved to the
-  profile after approval, but nothing else is remembered between chats.
-- Chat-history restore, an address switcher in the header, token-by-token
-  streaming.
-- The phone layout with bottom sheets for the cart and tracking panel.
-- A separate menu, order history or MCP setup screen; voice; weather;
-  payments; a rider map. Group orders have a backend but no screen yet.
+- Chat-history restore after a reload, an address switcher in the header, and
+  token-by-token streaming.
+- A separate order-history screen (the empty chat lists only the last five
+  orders), an MCP setup screen, payments and a rider map.
+- Preference memory beyond the saved profile, chat allergies saved after
+  approval, and the last three orders' names in Genie's context.
+- Chat access to group orders and weather picks. No MCP tools were added for
+  them, so Genie cannot use either.
+- A rate limit on group join codes.
 - A current live deployment. An earlier backend build was deployed to Render and
   passed a public smoke check (health, eval token, MCP tool list, search), but
   the current code and the web app have not been deployed (**NOT VERIFIED**).
