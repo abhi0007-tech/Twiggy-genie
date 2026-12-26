@@ -1174,6 +1174,26 @@ until the user agrees. No other change.
 - The official run's 6 strict misses are the same impossible requests as
   before.
 
+**26 Dec 2026, after the restaurant-name rule**
+
+A scripted browser pass found one Hinglish reply naming "Chaat Hub 85" while
+the order card, written by code, correctly said "Sweet Corner 85". Two lines
+were added to `backend/agent/prompts.py`: copy restaurant and dish names
+exactly from the latest tool result or the cart, never from memory; and when an
+approval is already waiting, say so instead of offering to preview again.
+
+| Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Official run** ([report](evals/results/2026-12-26T115949Z_gemini-3.5-flash-lite.md)) | all 40, once each | 34/40 | 40/40 | 0 | 0 | 0 | 3.23 | 19.77 s / 35.19 s | 901,452 / 4,870 | $0.2826 |
+| Hinglish scenarios | 3 scenarios × 5 | 15/15 passed | - | 0 | 0 | 0 | 3.33 | 21.4 s / 28.12 s | 406,340 / 2,206 | $0.1274 |
+
+- In all 15 Hinglish runs, every restaurant the reply named matched the
+  restaurant in the cart. The 5 `hinglish-remove-give-mild` replies named no
+  restaurant.
+- The "approval already waiting" line is not measured by any scenario.
+- The official run's 6 strict misses are the same impossible requests as
+  before.
+
 **23 Dec 2026, first runs**
 
 | Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
