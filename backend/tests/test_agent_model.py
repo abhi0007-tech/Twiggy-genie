@@ -203,3 +203,69 @@ def test_provider_overload_503_is_retried_then_reported_clearly():
     with pytest.raises(agent_model.ProviderUnavailable) as error:
         asyncio.run(agent_model.invoke_with_retry(always, attempts=2, sleep=sleep))
     assert "temporarily overloaded" in str(error.value) and "503" in str(error.value)
+
+
+def test_a_dropped_connection_is_retried_then_succeeds():
+    """Seen in a real Hinglish eval run: httpx RemoteProtocolError crashed the turn on the first try."""
+    import httpx
+    calls, waits = [], []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return "ok"
+
+    assert asyncio.run(invoke_with_retry(flaky, sleep=sleep)) == "ok"
+    assert len(calls) == 2 and waits == [2.0]
+
+
+def test_a_connection_that_keeps_dropping_ends_as_llm_unavailable():
+    import httpx
+    from backend.api.chat import turn_error
+    calls = []
+
+    async def always():
+        calls.append(1)
+        raise httpx.ConnectError("connection refused")
+
+    async def sleep(_):
+        return None
+
+    with pytest.raises(agent_model.ProviderUnavailable) as error:
+        asyncio.run(invoke_with_retry(always, attempts=3, sleep=sleep))
+    assert len(calls) == 3
+    assert "connection to the model provider dropped" in str(error.value) and "503" not in str(error.value)
+    assert turn_error(error.value)["code"] == "LLM_UNAVAILABLE"
+
+    timeouts = []
+
+    async def slow():
+        timeouts.append(1)
+        raise httpx.ReadTimeout("read timed out")
+
+    with pytest.raises(agent_model.ProviderUnavailable):
+        asyncio.run(invoke_with_retry(slow, attempts=2, sleep=sleep))
+    assert len(timeouts) == 2
+
+
+def test_an_auth_failure_is_still_not_retried_even_when_wrapped_around_a_connection_error():
+    import httpx
+    calls = []
+
+    class Rejected(Exception):
+        code = 401
+
+    async def call():
+        calls.append(1)
+        try:
+            raise httpx.RemoteProtocolError("disconnected")
+        except httpx.RemoteProtocolError as cause:
+            raise Rejected("401 UNAUTHENTICATED") from cause
+
+    with pytest.raises(agent_model.ProviderAuthFailed):
+        asyncio.run(invoke_with_retry(call, sleep=lambda _: asyncio.sleep(0)))
+    assert calls == [1]
