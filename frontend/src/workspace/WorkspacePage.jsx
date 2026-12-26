@@ -113,8 +113,8 @@ function Workspace({ profile, addresses }) {
         onSearch={openSearch}
         sheet={isPhone ? { state: sheetState, onOpen: () => setSheetOpen(true), buttonRef: sheetOpener } : null}
       />
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)] lg:grid-rows-1">
-        <main className="flex min-h-0 flex-col" aria-label={view === 'search' ? 'Search' : 'Chat with Genie'}>
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,65fr)_minmax(340px,35fr)] lg:grid-rows-1">
+        <main className="flex min-h-0 min-w-0 flex-col" aria-label={view === 'search' ? 'Search' : 'Chat with Genie'}>
           <div className="min-h-0 flex-1 overflow-y-auto" hidden={view !== 'search'}>
             <SearchView request={searchRequest} onBack={() => setView('chat')} locked={chat.running} />
           </div>
