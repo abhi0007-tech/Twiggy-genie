@@ -132,10 +132,14 @@ export const groupsApi = {
   create: (token) => request('/api/groups', { method: 'POST', token }).then(asGroup),
   /** POST /api/groups/join {code} */
   join: (token, code) => request('/api/groups/join', { method: 'POST', token, body: { code } }).then(asGroup),
-  /** GET /api/groups/current. Resolves to null when not in an open group (404 GROUP_NOT_FOUND). */
+  /**
+   * GET /api/groups/current. Resolves to null when not in an open group: the server
+   * answers 200 with a JSON null (an older server answered 404 GROUP_NOT_FOUND).
+   */
   async current(token, { signal } = {}) {
     try {
-      return asGroup(await request('/api/groups/current', { token, signal }))
+      const body = await request('/api/groups/current', { token, signal })
+      return body === null ? null : asGroup(body)
     } catch (error) {
       if (error instanceof ApiError && error.status === 404 && error.code === 'GROUP_NOT_FOUND') return null
       throw error

@@ -113,6 +113,12 @@ def code_of(response):
     return response.json()["detail"]["code"]
 
 
+def assert_no_current_group(groups, who):
+    """Not being in an open group is a normal answer: 200 with a JSON null body."""
+    response = groups.call("get", "/api/groups/current", who)
+    assert response.status_code == 200 and response.text == "null", response.text
+
+
 @pytest.mark.neon
 class TestGroupOrders:
     def test_create_join_wrong_code_and_one_open_group(self, groups):
@@ -137,7 +143,7 @@ class TestGroupOrders:
             assert response.status_code == 404 and code_of(response) == "GROUP_NOT_FOUND"
         assert code_of(groups.join(group["code"], "bare")) == "PROFILE_REQUIRED"
         assert groups.call("get", "/api/groups/current", "veg").json()["id"] == group["id"]
-        assert code_of(groups.call("get", "/api/groups/current", "outsider")) == "GROUP_NOT_FOUND"
+        assert_no_current_group(groups, "outsider")
         assert groups.call("post", "/api/groups/join", "outsider", json={"code": 123456}).status_code == 422
 
     def test_union_of_allergens_blocks_what_only_one_member_is_allergic_to(self, groups):
@@ -238,7 +244,7 @@ class TestGroupOrders:
         assert groups.call("get", f"/api/groups/{gid}", "host").json()["status"] == "MOVED"
         again = groups.call("post", f"/api/groups/{gid}/move-to-cart", "host")
         assert again.status_code == 409 and code_of(again) == "GROUP_NOT_OPEN"
-        assert code_of(groups.call("get", "/api/groups/current", "host")) == "GROUP_NOT_FOUND"
+        assert_no_current_group(groups, "host")
 
         # The moved cart goes through the normal preview, as Review order does. No order is placed.
         preview = checkout.preview_order(groups.session, groups.tokens["host"], groups.settings)
@@ -263,7 +269,7 @@ class TestGroupOrders:
             created_at=past - timedelta(hours=2), expires_at=past))
         groups.session.commit()
         assert groups.call("get", f"/api/groups/{group['id']}", "host").json()["status"] == "CLOSED"
-        assert code_of(groups.call("get", "/api/groups/current", "host")) == "GROUP_NOT_FOUND"
+        assert_no_current_group(groups, "host")
         assert code_of(groups.put(group, "5", 2)) == "GROUP_NOT_OPEN"
         assert code_of(groups.join(group["code"], "veg")) == "GROUP_NOT_OPEN"
         assert code_of(groups.call("post", f"/api/groups/{group['id']}/move-to-cart", "host")) == "GROUP_NOT_OPEN"
