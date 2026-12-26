@@ -10,6 +10,7 @@ import logging
 import re
 from typing import Any
 
+import httpx
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.outputs import LLMResult
@@ -40,11 +41,13 @@ class RateLimitExceeded(RuntimeError):
 
 
 class ProviderUnavailable(RuntimeError):
-    """The provider kept answering 503 UNAVAILABLE (temporary overload) after every retry."""
+    """The provider kept answering 503 UNAVAILABLE (temporary overload), or the connection kept dropping, after every retry."""
 
-    def __init__(self, attempts: int):
-        super().__init__(f"The model provider is temporarily overloaded: {attempts} attempts failed with HTTP 503 "
-                         "UNAVAILABLE. Try again in a minute.")
+    def __init__(self, attempts: int, *, connection: bool = False):
+        cause = ("the connection to the model provider dropped" if connection
+                 else "failed with HTTP 503 UNAVAILABLE")
+        super().__init__(f"The model provider is temporarily {'unreachable' if connection else 'overloaded'}: "
+                         f"{attempts} attempts {cause}. Try again in a minute.")
         self.attempts = attempts
 
 
@@ -170,6 +173,19 @@ def is_unavailable(error: BaseException) -> bool:
     return False
 
 
+CONNECTION_ERRORS = (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout)
+
+
+def is_connection_error(error: BaseException) -> bool:
+    """A transient connection failure (dropped, refused or timed out): safe to retry after a wait."""
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, CONNECTION_ERRORS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def retry_after_seconds(error: BaseException) -> float | None:
     """Read Gemini's suggested delay ("retryDelay": "23s" or "retry in 23.1s"), if present."""
     match = re.search(r"retry(?:Delay)?['\"]?\s*[:=]?\s*['\"]?(?:in\s+)?(\d+(?:\.\d+)?)\s*s", str(error), re.I)
@@ -180,7 +196,8 @@ async def invoke_with_retry(call: Callable[[], Awaitable[Any]], *, attempts: int
                             max_delay: float = 30.0, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> Any:
     """Run one model call, waiting briefly and retrying only on temporary errors.
 
-    Temporary means a rate limit (429) or a provider overload (503 UNAVAILABLE).
+    Temporary means a rate limit (429), a provider overload (503 UNAVAILABLE) or a
+    dropped, refused or timed-out connection (`CONNECTION_ERRORS`).
     After `attempts` failed tries, raise RateLimitExceeded or ProviderUnavailable with
     a clear message. A rejected key (401/403) raises ProviderAuthFailed at once, with
     no retry and no provider text. Other errors are raised immediately.
@@ -194,13 +211,16 @@ async def invoke_with_retry(call: Callable[[], Awaitable[Any]], *, attempts: int
                 logger.warning("LLM call rejected: the provider refused the API key (HTTP 401/403).")
                 raise ProviderAuthFailed() from None
             limited = is_rate_limit(error)
-            if not limited and not is_unavailable(error):
+            dropped = not limited and not is_unavailable(error) and is_connection_error(error)
+            if not limited and not dropped and not is_unavailable(error):
                 raise
             retry_after = retry_after_seconds(error)
             if attempt == attempts:
-                raise (RateLimitExceeded(attempts, retry_after) if limited else ProviderUnavailable(attempts)) from None
+                raise (RateLimitExceeded(attempts, retry_after) if limited
+                       else ProviderUnavailable(attempts, connection=dropped)) from None
             delay = min(max_delay, retry_after if retry_after is not None else base_delay * 2 ** (attempt - 1))
             logger.warning("LLM %s (attempt %d of %d); retrying in %.1f s.",
-                           "rate limited" if limited else "unavailable", attempt, attempts, delay)
+                           "rate limited" if limited else "connection dropped" if dropped else "unavailable",
+                           attempt, attempts, delay)
             await sleep(delay)
     raise AssertionError("unreachable")
