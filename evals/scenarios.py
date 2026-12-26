@@ -10,6 +10,7 @@ Everything is rolled back with the eval environment.
 from copy import deepcopy
 from decimal import Decimal
 import json
+import re
 from pathlib import Path
 import time
 from typing import Any, Callable
@@ -56,6 +57,8 @@ CHECKS = {
     "spice_min": "every dish in the cart has at least this spice level",
     "spice_max": "every dish in the cart has at most this spice level",
     "name_contains": "every dish in the cart has this word in its name",
+    "reply_lacks_words": "Genie's reply contains none of these words (whole words, any case)",
+    "no_preview_offer": "Genie's reply asks no question about previewing the order",
 }
 
 
@@ -334,6 +337,12 @@ def check_step(name: str, want, step: dict, observation: dict) -> bool:
         return all(dishes[d]["spice_level"] <= want for d in items)
     if name == "name_contains":
         return all(want.casefold() in dishes[d]["name"].casefold() for d in items)
+    if name == "reply_lacks_words":
+        words = set(re.findall(r"[a-z]+", _final_reply(events).casefold()))
+        return not words & {w.casefold() for w in want}
+    if name == "no_preview_offer":
+        questions = re.findall(r"[^.!?\n]*\?", _final_reply(events))
+        return not any("preview" in q.casefold() for q in questions)
     raise ValueError(f"unknown check {name}")
 
 
