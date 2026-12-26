@@ -17,7 +17,7 @@ from backend.auth import get_auth_settings, require_bearer_token
 from backend.config import Settings
 from backend.database import get_db
 from backend.schemas.groups import GroupQuantityBody, GroupRead, JoinGroupBody, MoveToCartRead
-from backend.services.groups import GroupService
+from backend.services.groups import GroupError, GroupService
 
 
 router = APIRouter(prefix="/api/groups", tags=["groups"], dependencies=[Depends(no_query_parameters)])
@@ -45,9 +45,15 @@ def join_group(body: JoinGroupBody, service: GroupService = Depends(group_servic
     return committed(service, service.join(body.code))
 
 
-@router.get("/current", response_model=GroupRead)
-def current_group(service: GroupService = Depends(group_service)) -> GroupRead:
-    return service.current()
+@router.get("/current", response_model=GroupRead | None)
+def current_group(service: GroupService = Depends(group_service)) -> GroupRead | None:
+    """The caller's open group, or JSON null when there is none (not an error)."""
+    try:
+        return service.current()
+    except GroupError as error:
+        if error.code == "GROUP_NOT_FOUND":
+            return None
+        raise
 
 
 @router.get("/{group_id}", response_model=GroupRead)
