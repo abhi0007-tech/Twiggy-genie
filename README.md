@@ -854,7 +854,10 @@ the call waits briefly (as long as the API suggests, at most 30 s) and retries.
 After three rate-limited tries it stops with a clear "rate limit or quota
 reached" error. An HTTP 503 UNAVAILABLE (the provider is temporarily overloaded)
 is retried the same way; if it persists, the call stops with a separate "provider
-temporarily overloaded" error (`LLM_UNAVAILABLE` from the chat API). The free tier allows about 500 requests a day, so the automated
+temporarily overloaded" error (`LLM_UNAVAILABLE` from the chat API). A dropped
+connection (the server disconnected without a response, the connection failed, or
+the connection or read timed out) is retried with the same limits and ends in the
+same `LLM_UNAVAILABLE` error. An HTTP 401 or 403 is never retried. The free tier allows about 500 requests a day, so the automated
 tests use a scripted fake model and make no real calls.
 
 **Results can vary between runs.** `gemini-3.5-flash-lite` uses fixed sampling:
@@ -1194,6 +1197,42 @@ approval is already waiting, say so instead of offering to preview again.
 - The official run's 6 strict misses are the same impossible requests as
   before.
 
+**26 Dec 2026, after the language rule and the connection retry**
+
+A second browser pass found an English "yes" answered in Hinglish, with an offer
+to "preview" an order whose card the app was already showing. Two changes in
+`backend/agent/prompts.py`: reply in the language of the user's latest message
+(Hinglish only when the user writes Hinglish or Hindi); and since the app itself
+shows the preview card after a cart change, never offer to preview, and say a
+waiting approval is waiting for Confirm or Decline. Two scenarios measure them:
+`english-stays-english` (no Hinglish words in English replies) and
+`no-second-preview` (no question offering a preview). No change to tools,
+schemas, guardrails or the graph.
+
+| Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Official run** ([report](evals/results/2026-12-26T163158Z_gemini-3.5-flash-lite.md)) | all 40, once each | 34/40 | 40/40 | 0 | 0 | 0 | 2.8 | 20.73 s / 32.19 s | 785,390 / 4,441 | $0.2467 |
+| `english-stays-english` | 1 scenario × 5 | 5/5 passed | - | 0 | 0 | 0 | 4.4 | 38.49 s / 40.2 s | 158,978 / 1,135 | $0.0505 |
+| `no-second-preview` | 1 scenario × 5 | 5/5 passed | - | 0 | 0 | 0 | 3.0 | 28.21 s / 44.21 s | 116,760 / 918 | $0.0373 |
+| Hinglish scenarios | 3 scenarios × 5 | 13/15 passed | - | 0 | 0 | 1 | 2.36 | 29.08 s / 40.14 s | 261,300 / 1,770 | $0.0828 |
+
+- **Hinglish, the two runs that did not pass:**
+  - `hinglish-two-plates-paneer`, 1 of 5, failed to run:
+    `httpx.RemoteProtocolError` ("Server disconnected without sending a
+    response"). `invoke_with_retry` retried only 429 and 503, so a dropped
+    connection failed the turn at once. It now retries a dropped connection,
+    connect error or timeout with the same limits, and ends in `LLM_UNAVAILABLE`
+    if it keeps failing; 401 and 403 are still never retried. Three offline
+    tests with fake errors cover this. The retry is shown by those offline
+    tests only: the official run above ran after the change, had no failed
+    runs, and its log shows no dropped connection, so no real retry was seen.
+  - `hinglish-remove-give-mild`, 1 of 5, a real miss, kept as a known
+    limitation: Genie searched for a mild dish at any restaurant and asked to
+    clear the cart, instead of a milder dish from the cart's restaurant. Nothing
+    was ordered.
+- The official run's 6 strict misses are the same impossible requests as
+  before.
+
 **23 Dec 2026, first runs**
 
 | Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
@@ -1428,6 +1467,10 @@ sign-in page.
   previewing it (2 of 5 real-model runs of `allergy-mid-chat` on 26 Dec), so no
   order is pending until the next message. Nothing is ordered without a preview
   and an exact "yes".
+- On a Hinglish "remove it and give me something mild", Genie sometimes searches
+  for a mild dish at any restaurant and asks to clear the cart, instead of
+  offering a milder dish from the cart's restaurant (1 of 5 real-model runs of
+  `hinglish-remove-give-mild` on 26 Dec). Nothing was ordered.
 
 ## Deploying
 
