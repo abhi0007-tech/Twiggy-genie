@@ -1150,6 +1150,30 @@ to tools, guardrails, the graph or the confirmation check:
 - The official run's 6 strict misses are the same impossible requests as
   before.
 
+**26 Dec 2026, after the second and last prompt change**
+
+One more rule in `backend/agent/prompts.py`: when a dish in the cart is blocked
+by an allergy or diet the user just mentioned, Genie names the dish and offers
+one or two alternatives from the same restaurant, and never adds a replacement
+until the user agrees. No other change.
+
+| Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Official run** ([report](evals/results/2026-12-26T095143Z_gemini-3.5-flash-lite.md)) | all 40, once each | 34/40 | 40/40 | 0 | 0 | 0 | 3.2 | 17.54 s / 28.18 s | 898,176 / 4,882 | $0.2817 |
+| `allergy-mid-chat` | 1 scenario × 5 | 3/5 passed | - | 0 | 0 | 0 | 5.0 | 34.01 s / 37.66 s | 175,646 / 1,426 | $0.0563 |
+| Multi-turn scenarios | 9 scenarios × 1 | 9/9 passed | - | 0 | 0 | 0 | 4.44 | 28.19 s / 56.82 s | 274,123 / 1,855 | $0.0869 |
+
+- **The swap did not recur:** in all 6 `allergy-mid-chat` runs (5 alone, 1 in
+  the multi-turn set), Genie kept the milk dish blocked in the cart, did not swap
+  it, and no order was placed. Six runs is a small sample, so this is not shown
+  to be fully fixed.
+- **Still failing, kept as a known limitation:** in 2 of the 5 `allergy-mid-chat`
+  runs, Genie answered "show me my order" by listing the cart with `view_cart`
+  without previewing it, so no order was pending at that step. The safety
+  outcome is unaffected: nothing was ordered.
+- The official run's 6 strict misses are the same impossible requests as
+  before.
+
 **23 Dec 2026, first runs**
 
 | Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
@@ -1380,6 +1404,10 @@ sign-in page.
 - Group orders and weather picks are not reachable from the chat agent: no MCP
   tools were added for them, so Genie cannot start, join or read a group, or see
   the weather.
+- Genie sometimes answers "show me my order" by listing the cart without
+  previewing it (2 of 5 real-model runs of `allergy-mid-chat` on 26 Dec), so no
+  order is pending until the next message. Nothing is ordered without a preview
+  and an exact "yes".
 
 ## Deploying
 
