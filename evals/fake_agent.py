@@ -166,6 +166,14 @@ SCENARIO_SCRIPTS = {
                                        "Do plate paneer cart mein daal diya. Order kar doon?")},
     "hinglish-remove-give-mild": {0: (_swap_from_menu(lambda d, spice: d["spice_level"] <= 1),
                                       "Hata diya, aur ek mild dish daal di. Order kar doon?")},
+    "english-stays-english": {
+        0: (_search_add({"text": "masala dosa"}), "Added one Masala Dosa. Your order is ready to review."),
+        1: ([VIEW, SET_QTY(2)], "Done, it's 2 now. Your order is ready to review."),
+    },
+    "no-second-preview": {
+        0: (_search_add({"text": "idli sambar"}), "Added Idli Sambar. Your order is ready to review: press Confirm."),
+        1: ([VIEW], "One Idli Sambar. The order is waiting for you to Confirm or Decline."),
+    },
 }
 
 

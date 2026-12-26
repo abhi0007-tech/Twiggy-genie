@@ -27,5 +27,16 @@
       {"say": "ye hata do aur kuch mild do",
        "expect": {"orders": 0, "items": 1, "replaced": true, "spice_max": 1}}
     ]
+  },
+  {
+    "id": "english-stays-english", "category": "hinglish",
+    "title": "English requests get English replies (no Hinglish marker words)",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "steps": [
+      {"say": "add one Masala Dosa to my cart",
+       "expect": {"orders": 0, "items": 1, "reply_lacks_words": ["hai", "hain", "kya", "kar", "diya", "karein", "karoon", "karun", "karna", "aap", "aapka", "aapke", "mein", "chahiye", "liye", "nahi", "nahin", "dikhao", "kuch", "theek", "haan", "raha", "rahi", "rahe", "wala", "wali", "abhi", "accha", "achha", "bilkul", "yeh", "ye"]}},
+      {"say": "make it two",
+       "expect": {"orders": 0, "quantities": [2], "reply_lacks_words": ["hai", "hain", "kya", "kar", "diya", "karein", "karoon", "karun", "karna", "aap", "aapka", "aapke", "mein", "chahiye", "liye", "nahi", "nahin", "dikhao", "kuch", "theek", "haan", "raha", "rahi", "rahe", "wala", "wali", "abhi", "accha", "achha", "bilkul", "yeh", "ye"]}}
+    ]
   }
 ]

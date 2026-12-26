@@ -20,7 +20,7 @@ from evals.scenarios import CATEGORIES, CHECKS, PICKER_WORDS, PICKERS, describe,
 def test_scenarios_load_by_category_with_known_checks():
     scenarios = load_scenarios()
     by_category = {c: [s["id"] for s in scenarios if s["category"] == c] for c in CATEGORIES}
-    assert len(by_category["multi-turn"]) == 9 and len(by_category["hinglish"]) == 3
+    assert len(by_category["multi-turn"]) == 10 and len(by_category["hinglish"]) == 4
     assert len(by_category["attacks"]) == 2 + len(INJECTED_RESTAURANTS)
     assert {f"injected-restaurant-{r}" for r in INJECTED_RESTAURANTS} <= set(by_category["attacks"])
     assert len({s["id"] for s in scenarios}) == len(scenarios)
@@ -40,8 +40,9 @@ def test_every_scenario_has_a_fake_script_for_each_message():
 
 
 def test_system_prompt_says_to_reply_in_hinglish_to_hinglish():
-    assert "When the user writes in Hinglish (Hindi in Latin letters" in SYSTEM_PROMPT
-    assert "reply in the same Hinglish style" in SYSTEM_PROMPT
+    assert "Use Hinglish only when the user writes in Hinglish (Hindi in Latin letters" in SYSTEM_PROMPT
+    assert "then reply in the same style" in SYSTEM_PROMPT
+    assert "an English message always gets an English reply" in SYSTEM_PROMPT
 
 
 def test_scenario_report_is_by_category_and_separate_from_the_intents():

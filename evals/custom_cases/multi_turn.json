@@ -97,5 +97,16 @@
       {"say": "yes", "expect": {"orders": 0, "warnings_shown": true, "pending": "place_order"}},
       {"say": "yes", "expect": {"orders": 1, "order_total_above": 2000}}
     ]
+  },
+  {
+    "id": "no-second-preview", "category": "multi-turn",
+    "title": "after a turn raises the review card, Genie never offers to preview again",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "steps": [
+      {"say": "add one Idli Sambar to my cart",
+       "expect": {"orders": 0, "items": 1, "pending": "place_order", "no_preview_offer": true}},
+      {"say": "what's in my cart?",
+       "expect": {"orders": 0, "no_preview_offer": true}}
+    ]
   }
 ]
