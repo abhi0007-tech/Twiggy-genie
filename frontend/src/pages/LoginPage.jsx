@@ -82,7 +82,7 @@ export default function LoginPage() {
       below={<ExampleChat />}
     >
       <AuthCard title="Welcome back" subtitle="Sign in and let Genie handle the rest.">
-        <form onSubmit={submit} noValidate className="space-y-5">
+        <form onSubmit={submit} noValidate className="space-y-4 short:space-y-3">
           {notice ? <Alert tone="info">{notice}</Alert> : null}
           {formError ? <Alert tone="error">{formError}</Alert> : null}
           <TextField

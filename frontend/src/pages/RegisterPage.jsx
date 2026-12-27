@@ -65,7 +65,7 @@ export default function RegisterPage() {
       }
     >
       <AuthCard title="Create your account">
-        <form onSubmit={submit} noValidate className="space-y-5">
+        <form onSubmit={submit} noValidate className="space-y-4 short:space-y-3">
           {formError ? <Alert tone="error">{formError}</Alert> : null}
           <TextField
             label="Email"
