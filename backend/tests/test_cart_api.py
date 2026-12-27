@@ -178,6 +178,20 @@ def test_bad_quantities_are_rejected_by_the_service(cart_api, quantity):
 
 
 @pytest.mark.neon
+def test_a_cart_line_holds_at_most_fifty(cart_api):
+    client, session, headers, dishes, users = cart_api
+    alice, dish = headers["alice"], dishes["plain"]
+    response = client.post(ITEMS, headers=alice, json={"dish_id": dish, "quantity": 50})
+    assert response.status_code == 200 and response.json()["items"][0]["quantity"] == 50
+    before = stored(session, users["alice"])
+    for response in (client.post(ITEMS, headers=alice, json={"dish_id": dish, "quantity": 1}),
+                     client.put(f"{ITEMS}/{dish}", headers=alice, json={"quantity": 51})):
+        assert response.status_code == 422 and code(response) == "INVALID_QUANTITY"
+        assert "50" in response.json()["detail"]["message"]
+    assert stored(session, users["alice"]) == before
+
+
+@pytest.mark.neon
 @pytest.mark.parametrize("quantity", [True, 1.5, "2", None])
 def test_non_integer_quantities_are_rejected(cart_api, quantity):
     client, session, headers, dishes, users = cart_api

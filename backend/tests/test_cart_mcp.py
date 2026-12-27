@@ -236,3 +236,31 @@ def test_cart_adapter_over_real_http_preserves_limits_approvals_and_user_isolati
             assert results == snapshots * 3
 
         asyncio.run(exercise())
+
+
+@pytest.mark.neon
+def test_a_cart_line_holds_at_most_fifty_over_real_http(adapter_catalogue, eval_app):
+    # Same rolled-back fixture as above: eval users and cart writes are undone on teardown.
+    app, settings, prefix = adapter_catalogue
+    with serve_http(app) as base, httpx.Client(base_url=base, timeout=30, trust_env=False) as rest:
+        token, _ = create_eval(rest, settings, diet="veg", allergens=["peanut"])
+
+        async def exercise():
+            tools = {tool.name: tool for tool in await adapter_client(base, token).get_tools()}
+
+            async def call(name, request):
+                message = await invoke(tools[name], {"request": request})
+                return message.status, json.loads(message.content[0]["text"])
+
+            status, body = await call("add_to_cart", {"dish_id": prefix + "1", "quantity": 50})
+            assert status != "error" and body["data"]["items"][0]["quantity"] == 50
+            for name, request in (("add_to_cart", {"dish_id": prefix + "1", "quantity": 1}),
+                                  ("update_cart_item", {"dish_id": prefix + "1", "quantity": 51}),
+                                  ("update_cart_item", {"dish_id": prefix + "1", "quantity": 0}),
+                                  ("update_cart_item", {"dish_id": prefix + "1", "quantity": -1})):
+                status, body = await call(name, request)
+                assert status == "error" and body["error"]["code"] == "INVALID_QUANTITY", (name, request)
+            view = await invoke(tools["view_cart"], {})
+            assert json.loads(view.content[0]["text"])["data"]["items"][0]["quantity"] == 50
+
+        asyncio.run(exercise())

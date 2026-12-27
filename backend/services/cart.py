@@ -24,13 +24,19 @@ from backend.services.catalogue import CatalogueError, RESTAURANT_FIELDS, restau
 from backend.services.delivery import delivery_minutes
 
 
+# The most of one dish a cart line may hold, for MCP and REST alike. Not a schema bound:
+# the tool schemas keep their storage limit and error codes; a larger quantity is
+# refused here with the existing INVALID_QUANTITY code.
+MAX_LINE_QUANTITY = 50
+
+
 class CartError(CatalogueError):
     """Fixed-code business rejection; messages never contain submitted values."""
 
 
 def reject(code: str) -> None:
     messages = {
-        "INVALID_QUANTITY": "Quantity must be a positive whole number within storage limits.",
+        "INVALID_QUANTITY": f"Quantity must be a whole number from 1 to {MAX_LINE_QUANTITY} for each dish.",
         "INVALID_ARGUMENTS": "Check the cart input fields.",
         "EMPTY_CART": "Add an item before previewing an order.",
         "CONVERSATION_NOT_FOUND": "Conversation not found.",
@@ -240,6 +246,8 @@ class CartService:
                     quantity = data.quantity if data.quantity is not None else quantities[data.dish_id]
                     del quantities[data.dish_id]
                     quantities[target] = quantities.get(target, 0) + quantity
+            if action in {"add", "update", "replace"} and any(q > MAX_LINE_QUANTITY for q in quantities.values()):
+                reject("INVALID_QUANTITY")
             # Evaluate the entire proposed cart before changing a single stored item.
             result = self._describe(candidate, quantities, context, strict=action != "remove")
             policy = ("restaurant_id", "budget_limit", "budget_source", "budget_strict",

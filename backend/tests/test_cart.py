@@ -12,7 +12,7 @@ from backend.auth import create_access_token
 from backend.config import Settings
 from backend.models import Address, Cart, CartItem, Conversation, Dish, Restaurant, User, UserProfile
 from backend.schemas.cart import AddCartItem, UpdateCartConstraints
-from backend.services.cart import CartError, CartService, command
+from backend.services.cart import MAX_LINE_QUANTITY, CartError, CartService, command
 
 
 @pytest.mark.parametrize("quantity", [0, -1, True, False, 1.5, 1.0, "2", None, 2147483648])
@@ -401,6 +401,23 @@ class TestCartService:
             rejected(cart_context, "INVALID_QUANTITY", lambda: operation({"dish_id": prefix + "1", "quantity": 0}))
         rejected(cart_context, "CART_ITEM_NOT_FOUND", lambda: cart.update_item({"dish_id": prefix + "2", "quantity": 1}))
         rejected(cart_context, "DISH_NOT_FOUND", lambda: cart.replace_item({"dish_id": prefix + "1", "replacement_dish_id": prefix + "missing"}))
+
+    def test_a_cart_line_holds_at_most_fifty_of_one_dish(self, cart_context):
+        _, services, prefix, *_ = cart_context
+        cart = services[0]
+        assert MAX_LINE_QUANTITY == 50
+        assert [i.quantity for i in cart.add_item({"dish_id": prefix + "1", "quantity": 50}).items] == [50]
+        rejected(cart_context, "INVALID_QUANTITY", lambda: cart.add_item({"dish_id": prefix + "1", "quantity": 1}))
+        rejected(cart_context, "INVALID_QUANTITY", lambda: cart.update_item({"dish_id": prefix + "1", "quantity": 51}))
+        assert [i.quantity for i in cart.update_item({"dish_id": prefix + "1", "quantity": 30}).items] == [30]
+        rejected(cart_context, "INVALID_QUANTITY", lambda: cart.add_item({"dish_id": prefix + "1", "quantity": 21}))
+        rejected(cart_context, "INVALID_QUANTITY", lambda: cart.replace_item(
+            {"dish_id": prefix + "1", "replacement_dish_id": prefix + "3", "quantity": 51}))
+        for bad in (0, -1):
+            rejected(cart_context, "INVALID_QUANTITY", lambda: cart.update_item({"dish_id": prefix + "1", "quantity": bad}))
+        with pytest.raises(CartError) as error:
+            cart.add_item({"dish_id": prefix + "1", "quantity": 51})
+        assert error.value.status_code == 422 and "50" in str(error.value)
 
     def test_optional_hours_are_enforced_and_removal_can_repair_unsafe_cart(self, cart_context, monkeypatch):
         session, services, prefix, _, profiles, *_ = cart_context
