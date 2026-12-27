@@ -6,14 +6,17 @@ means no weather, and suggestions behave exactly as without it.
 """
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 import math
 import threading
 import time
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 URL = "https://api.open-meteo.com/v1/forecast"
-TIMEOUT_SECONDS = 3.0
+TIMEOUT_SECONDS = 5.0
 CACHE_SECONDS = 15 * 60
 # A failure is remembered briefly, so a slow or down API does not add the timeout to every request.
 FAILURE_CACHE_SECONDS = 60
@@ -98,8 +101,14 @@ class WeatherSource:
             try:
                 weather = parse(self._get({"latitude": point[0], "longitude": point[1],
                                            "current": "temperature_2m,precipitation,weather_code"}))
-            except Exception:  # Timeout, network, HTTP status or a reply that is not JSON.
+                if weather is None:
+                    logger.warning("Weather lookup for %s failed: unexpected reply", city)
+            except Exception as error:  # Timeout, network, HTTP status or a reply that is not JSON.
                 weather = None
+                # Only the exception class or the HTTP status: never the URL, reply or message.
+                reason = (f"HTTP {error.response.status_code}" if isinstance(error, httpx.HTTPStatusError)
+                          else type(error).__name__)
+                logger.warning("Weather lookup for %s failed: %s", city, reason)
             ttl = CACHE_SECONDS if weather is not None else FAILURE_CACHE_SECONDS
             self._cache[city] = (self._clock() + ttl, weather)
             return weather

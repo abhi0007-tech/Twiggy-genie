@@ -356,13 +356,32 @@ def test_weather_failure_or_timeout_means_none_and_is_retried_after_a_minute(fai
     assert source("Mumbai") == Weather("normal", 20) and len(http.calls) == 2
 
 
+def test_weather_failures_log_one_warning_with_the_reason_only(caplog):
+    import logging
+    from backend.services import weather
+    assert weather.TIMEOUT_SECONDS == 5.0 and weather.FAILURE_CACHE_SECONDS == 60
+    status = httpx.HTTPStatusError("bad", request=httpx.Request("GET", "https://example.invalid/?secret=x"),
+                                   response=httpx.Response(503))
+    clock = [0.0]
+    source = WeatherSource(get=FakeHttp(httpx.TimeoutException("slow detail"), status, {"odd": True}),
+                           clock=lambda: clock[0])
+    with caplog.at_level(logging.WARNING, logger="backend.services.weather"):
+        for _ in range(3):
+            assert source("Pune") is None
+            clock[0] += 60
+    lines = [r.getMessage() for r in caplog.records if r.name == "backend.services.weather"]
+    assert lines == ["Weather lookup for Pune failed: TimeoutException", "Weather lookup for Pune failed: HTTP 503",
+                     "Weather lookup for Pune failed: unexpected reply"]
+    assert not any("slow detail" in line or "secret" in line for line in lines)
+
+
 def test_unknown_city_has_no_weather_and_makes_no_call():
     http = FakeHttp()
     assert WeatherSource(get=http)("Kolkata") is None and http.calls == []
     assert set(CITY_COORDINATES) == {"Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"}
 
 
-def test_the_real_http_call_uses_a_three_second_timeout(monkeypatch):
+def test_the_real_http_call_uses_a_five_second_timeout(monkeypatch):
     seen = {}
 
     class Response:
@@ -378,7 +397,7 @@ def test_the_real_http_call_uses_a_three_second_timeout(monkeypatch):
 
     monkeypatch.setattr(weather_module.httpx, "get", fake_get)
     assert weather_module.http_get({"latitude": 1}) == reply()
-    assert seen == {"url": "https://api.open-meteo.com/v1/forecast", "params": {"latitude": 1}, "timeout": 3.0}
+    assert seen == {"url": "https://api.open-meteo.com/v1/forecast", "params": {"latitude": 1}, "timeout": 5.0}
 
 
 def weather_rows():
