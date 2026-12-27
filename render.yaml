@@ -3,7 +3,8 @@ services:
   - type: web
     name: twiggy-genie
     runtime: python
-    plan: starter
+    # Free plan: sleeps after 15 minutes idle; an external pinger keeps it awake (README, "Deploying").
+    plan: free
     # Same region as the Neon database (AWS Singapore). Fixed when the service is created.
     region: singapore
     autoDeployTrigger: "off"
