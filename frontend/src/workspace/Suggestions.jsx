@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { suggestionsApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
 import Button from '../components/ui/Button.jsx'
 import { rupees } from '../format.js'
 import { AddTargetToggle } from '../groups/GroupSection.jsx'
+import { blockedText } from '../groups/logic.js'
 import useAddDish from '../groups/useAddDish.js'
 import { VEG_LABELS, canAdd, safetyNote } from '../search/logic.js'
 import { weatherLine } from './picks.js'
@@ -31,6 +32,8 @@ function PickCard({ dish, locked }) {
   const [feedback, setFeedback] = useState(null)
   const note = safetyNote(dish.safety)
   const busy = adder.isAdding(dish.id)
+  const blocked = adder.blocked(dish.id)
+  const reasonId = useId()
 
   async function onAdd() {
     setFeedback(null)
@@ -52,14 +55,17 @@ function PickCard({ dish, locked }) {
           size="sm"
           fullWidth
           onClick={onAdd}
-          disabled={!canAdd(dish, dish.restaurant) || locked || adder.busy}
+          disabled={!canAdd(dish, dish.restaurant) || locked || adder.busy || Boolean(blocked)}
           loading={busy}
           aria-label={`Add ${dish.name} from ${dish.restaurant.name} to ${adder.where === 'group' ? 'the group order' : 'cart'}`}
+          aria-describedby={blocked ? reasonId : undefined}
         >
           Add
         </Button>
-        <p aria-live="polite" className="mt-1 text-xs">
-          {feedback ? (
+        <p id={reasonId} aria-live="polite" className="mt-1 text-xs">
+          {blocked ? (
+            <span className="font-medium text-danger">{blockedText(blocked)}</span>
+          ) : feedback ? (
             <span className={feedback.ok ? 'text-success' : 'text-danger'}>
               {feedback.text}{' '}
               {feedback.setup ? (

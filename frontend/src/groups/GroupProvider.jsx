@@ -4,7 +4,9 @@ import { groupsApi } from '../api/endpoints.js'
 import { useAuth } from '../auth/context.js'
 import { useCart } from '../cart/context.js'
 import { GroupContext } from './context.js'
-import { SETUP_CODES, createPoller, endedText, groupErrorMessage, isOpen, moveOutcome, nextQuantity } from './logic.js'
+import {
+  SETUP_CODES, createPoller, endedText, groupBlockReason, groupErrorMessage, isOpen, moveOutcome, nextQuantity, rememberRefusal,
+} from './logic.js'
 
 const ENDED_CODES = new Set(['GROUP_NOT_OPEN', 'GROUP_NOT_FOUND'])
 
@@ -33,6 +35,8 @@ export default function GroupProvider({ children }) {
   const [pollNote, setPollNote] = useState(null)
   const [pending, setPending] = useState(null)
   const [target, setTarget] = useState('group')
+  // Dishes the server refused for this group's food rules, so their Add buttons can say why.
+  const [refused, setRefused] = useState(null)
   const busy = useRef(false)
   const latest = useRef(null)
   const [attempt, setAttempt] = useState(0)
@@ -147,11 +151,15 @@ export default function GroupProvider({ children }) {
           show(await groupsApi.setItem(token, latest.current.id, dishId, quantity))
           return { ok: true }
         }, { dishId }),
-      addDish: (dishId) =>
-        run('add', async () => {
+      blockedReason: (dishId) => groupBlockReason(group, refused, dishId),
+      addDish: async (dishId) => {
+        const outcome = await run('add', async () => {
           show(await groupsApi.setItem(token, latest.current.id, dishId, nextQuantity(latest.current, dishId)))
           return { ok: true, text: 'Added to the group order.' }
-        }, { dishId }),
+        }, { dishId })
+        if (!outcome.ok) setRefused((previous) => rememberRefusal(previous, latest.current, dishId, outcome.code))
+        return outcome
+      },
       leave: () =>
         run('leave', async () => {
           await groupsApi.leave(token, latest.current.id)
@@ -183,7 +191,7 @@ export default function GroupProvider({ children }) {
           return { ok: true, moved: outcome.moved }
         }),
     }
-  }, [state, notice, pollNote, pending, target, run, show, ended, token, refreshCart])
+  }, [state, notice, pollNote, pending, target, refused, run, show, ended, token, refreshCart])
 
   return <GroupContext.Provider value={value}>{children}</GroupContext.Provider>
 }

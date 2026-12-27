@@ -7,6 +7,7 @@ import Alert from '../components/ui/Alert.jsx'
 import Button from '../components/ui/Button.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
 import { AddTargetToggle } from '../groups/GroupSection.jsx'
+import { blockedText } from '../groups/logic.js'
 import useAddDish from '../groups/useAddDish.js'
 import { minutes, rupees } from '../format.js'
 import { SEARCH_LIMIT, VEG_LABELS, canAdd, groupByRestaurant, loadErrorMessage, safetyNote, searchFilters, SETUP_CODES } from './logic.js'
@@ -53,6 +54,8 @@ function DishRow({ dish, restaurant, locked }) {
   const note = safetyNote(dish.safety)
   const addable = canAdd(dish, restaurant)
   const busy = adder.isAdding(dish.id)
+  const blocked = adder.blocked(dish.id)
+  const reasonId = useId()
 
   async function onAdd() {
     setFeedback(null)
@@ -86,14 +89,17 @@ function DishRow({ dish, restaurant, locked }) {
           <Button
             size="sm"
             onClick={onAdd}
-            disabled={!addable || locked || adder.busy}
+            disabled={!addable || locked || adder.busy || Boolean(blocked)}
             loading={busy}
             aria-label={`Add ${dish.name} to ${adder.where === 'group' ? 'the group order' : 'cart'}`}
+            aria-describedby={blocked ? reasonId : undefined}
           >
             Add
           </Button>
-          <p aria-live="polite" className="text-sm">
-            {feedback ? (
+          <p id={reasonId} aria-live="polite" className="text-sm">
+            {blocked ? (
+              <span className="font-medium text-danger">{blockedText(blocked)}</span>
+            ) : feedback ? (
               <span className={feedback.ok ? 'text-success' : 'text-danger'}>
                 {feedback.text} {feedback.setup ? <SetupLink /> : null}
               </span>

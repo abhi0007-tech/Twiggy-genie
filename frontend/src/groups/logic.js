@@ -49,6 +49,33 @@ export function blockedText(reason) {
   return BLOCKED_REASONS[reason] ?? 'Blocked by the group’s food rules.'
 }
 
+/** Who is in the group. The group's food rules change only when someone joins or leaves. */
+export function membersKey(group) {
+  return group ? `${group.id}|${group.members.map((member) => member.label).sort().join(',')}` : null
+}
+
+/** Remember that the server refused this dish for the group, under the current members. */
+export function rememberRefusal(refused, group, dishId, code) {
+  if (!BLOCKED_REASONS[code] || !group) return refused
+  const key = membersKey(group)
+  const dishes = refused?.key === key ? refused.dishes : {}
+  return { key, dishes: { ...dishes, [dishId]: code } }
+}
+
+/**
+ * Why the group order can't take this dish, from what the server has said: a line
+ * it shows as blocked, or a refusal while the same members were in the group. Null
+ * when the server hasn't said, so the first try still goes to the server.
+ */
+export function groupBlockReason(group, refused, dishId) {
+  if (!isOpen(group)) return null
+  for (const member of group.members) {
+    const line = member.lines.find((entry) => entry.dish_id === dishId && entry.blocked)
+    if (line && BLOCKED_REASONS[line.blocked_reason]) return line.blocked_reason
+  }
+  return refused?.key === membersKey(group) ? (refused.dishes[dishId] ?? null) : null
+}
+
 /** A skipped dish's reason: group rules first, then the cart's own wording. */
 export function skipReasonText(reason) {
   if (BLOCKED_REASONS[reason]) return GROUP_ERRORS[reason]
