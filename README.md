@@ -31,6 +31,27 @@ The in-chat approval card (Review order, Confirm, Decline, a typed "yes") was
 checked in a scripted browser pass against the local app, 26 Dec 2026. Its warning boxes were not checked in a browser. Its server side is covered by
 `test_review.py`, `test_approval.py` and `test_conversations_api.py`.
 
+## How to sign in
+
+**In the web app** (<https://twiggy-genie-web-ufs9.onrender.com>):
+1. Choose **Create account** and enter an email and a password of 8 to 128
+   characters. There's no other password rule and no email verification, so
+   any well-formed address works and the account is ready at once. An email
+   that's already registered is refused, and email matching ignores case.
+2. Onboarding asks for your diet, allergies, an optional preferred budget, your
+   city and a delivery address. Genie and the cart apply these to every order.
+3. A sign-in lasts 30 minutes and is kept only for the browser tab. After it
+   expires, or on any 401, the app goes back to the sign-in page.
+
+**For graders and MCP clients** (no email or password):
+`POST https://twiggy-genie-l87v.onrender.com/api/eval/token` with JSON such as
+`{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}`
+returns `{"token": "..."}`. It creates a new user with that profile and an
+address in the city, and the token lasts seven days. Send it as
+`Authorization: Bearer <token>` to `/mcp` or to the REST API. The allowed
+values and a PowerShell example are under "Getting a test token from the live
+URL" below. Each request creates a new user that stays in the database.
+
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
@@ -1909,3 +1930,41 @@ Not blocking:
 - 2026-12-23: Claude Code (Claude Opus 5.5) ran the first real evals with `gemini-3.5-flash-lite`: all 40 intents once (30/40 strict, 35/40 adjusted, 0 violations, 0 false order claims, 5 cases crashed on provider overload), fixed the proven bug that HTTP 503 was not retried, then reran the 10 failed cases three times each (15/30 strict, 30/30 adjusted, no crashes). It also added the cost, resume, slowest-case and crash-cause reporting. Expected outcomes and scoring were not changed. Runner tests use fake models only.
 - 2026-12-23: Claude Code (Claude Opus 5.5) built the eval runner (`evals/`): it reads `intents.json` in place, adds request meanings in `evals/case_requirements.json`, scores database state with strict and adjusted success, labels impossible-as-written cases with a data fact, and counts violations and false order claims separately. Runner tests use scripted fake models, including a deliberately bad agent whose violations must all be reported. One real smoke case was run (intent 1: passed, 4 model calls, 18,058 input and 168 output tokens). The full eval was not run. No commit or push.
 - 2026-12-23: Claude Code (Claude Opus 5.5) ran the Day 4 review: the full suite with scripted fake models (0 real model calls), a direct check of the model's tool list, gitleaks over all history and a private comparison of `.env` values, and the live route list. It updated this README with Genie in short, how to run the evals, the walkthrough failure (HTTP 503 not retried) and the Day 4 review with Day 5 blockers. Nothing new was built. No push.
+- 2026-12-24: Claude Code (Claude Opus 5.5) built the web app in stages from the user's prompts:
+  - sign-in, sign-up, onboarding and profile screens;
+  - cart REST endpoints and the live cart panel, and direct search;
+  - the chat, its tool trace and the approval card with Confirm and Decline;
+  - `POST /api/chat/stream` (SSE) and the switch to it;
+  - `POST /api/chat/{conversation_id}/review` and the Review order button;
+  - order endpoints, the tracking panel and cancel;
+  - plain messages for model-key errors, the mobile layout, and a final frontend check (reply and event shape checks, a plain message for every error code, 0 npm audit findings).
+
+  It also wrote `ARCHITECTURE.md` and the Feature status table and prepared the static-site deploy config in `render.yaml`. Agent tests used a scripted fake model. MCP tool schemas, `place_order` and the confirmation check were not changed.
+- 2026-12-25: Claude Code (Claude Opus 5.5) added:
+  - the India time and the last three orders to Genie's context;
+  - voice input and Read aloud with the browser's speech APIs (no new dependencies);
+  - time-of-day suggestions, and Order again (dish ids on order lines);
+  - group orders, the backend and then the UI, under the union of members' allergens and the strictest diet, with a confirmation before Close or Leave;
+  - weather picks from Open-Meteo.
+
+  Tests used fake models and no network calls. No MCP tool was added or changed.
+- 2026-12-26: Claude Code (Claude Opus 5.5) ran the real-model evals with `gemini-3.5-flash-lite`:
+  - five official 40-intent runs, each 34/40 strict, 40/40 adjusted, 0 violations and 0 false order claims;
+  - custom-scenario runs.
+
+  Between runs it made prompt-only changes in `backend/agent/prompts.py`:
+  - "my order" means the cart, and a bare "yes" never adds a dish;
+  - no dish swap until the user agrees;
+  - names copied exactly from tool results;
+  - reply in the user's language;
+  - never offer a second preview.
+
+  It also:
+  - fixed `GET /api/groups/current` to return null outside a group;
+  - fixed the chat overflowing sideways at 320 px;
+  - made dropped connections to the model provider retry like a 503 (offline tests with fake errors; 401 and 403 are never retried);
+  - ran scripted browser passes against the local app with four throwaway accounts.
+
+  Two scenarios were added. Existing expected outcomes and scoring were not changed.
+- 2026-12-27: Claude Code (Claude Opus 5.5) checked the new Render deployment from outside: health, the web app's build target and rewrite, and CORS. It ran `scripts/smoke_live.py` (13/13) and an external MCP SDK client check (15/15) against the live backend, ran the full backend suite file by file (1,107 passed, 0 failed), and updated this README and `ARCHITECTURE.md`. The user created the Render services and entered every setting and secret.
+- 2026-12-24 to 2026-12-27: Throughout, the user planned the work, wrote the prompts and reviewed each report with Claude chat.
