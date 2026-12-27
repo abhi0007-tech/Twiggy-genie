@@ -11,19 +11,6 @@ Twiggy Genie lets you order food by chatting. Its three parts:
 Live: app <https://twiggy-genie-web-ufs9.onrender.com>, backend <https://twiggy-genie-l87v.onrender.com>, MCP `https://twiggy-genie-l87v.onrender.com/mcp`.
 See [ARCHITECTURE.md](ARCHITECTURE.md), [How to sign in](#how-to-sign-in), [Quick start for graders](#quick-start-for-graders) and [Feature status](#feature-status).
 
-## Rubric map
-
-| Area | What we built | Where in the code | How to verify |
-| --- | --- | --- | --- |
-| Auth and data model | Argon2id passwords, 30-minute JWTs, seven-day eval tokens, one token-to-user resolver for REST and MCP; 13 tables with Alembic migrations | `backend/auth.py`, `backend/models/`, `backend/migrations/`, [docs/SCHEMA.md](docs/SCHEMA.md) | `test_auth.py`, `test_profile.py`, `test_eval_mcp.py`, `test_schema.py`; [How to sign in](#how-to-sign-in) |
-| Commerce API | Search, menus, cart, preview, place, track and cancel; a simulated lifecycle (0, 15, 35, 90, 150 s); closed restaurants refused | `backend/services/`, `backend/api/`, `backend/simulator/orders.py` | `test_cart.py`, `test_preview.py`, `test_place_order.py`, `test_orders.py`; [Run locally](#run-locally) |
-| MCP server | 15 typed tools at `/mcp` with published input and output schemas and fixed error codes; no order without a valid, unexpired confirmation | `backend/mcp_server/` | `test_e2e_mcp.py`, `test_mcp_output_schemas.py`, `scripts/smoke_live.py`; [MCP tools](#mcp-tools) |
-| Agent quality | Genie (LangGraph, `gemini-3.5-flash-lite`) works only through the user's own MCP connection; one clarifying question; preview, then an exact "yes" or Confirm | `backend/agent/`, `backend/approval/` | `test_agent_graph.py`, `test_approval.py`; [Agent and guardrails](#agent-and-guardrails) |
-| Guardrails | Diet and allergens (including fish names and unknown allergens), soft and hard budgets, delivery limits, a second approval above ₹2,000, injected descriptions never read | `backend/guardrails/diet_allergens.py`, `backend/services/cart.py`, `backend/services/checkout.py` | `test_guardrails.py`, `test_guardrails_catalogue.py`, `test_agent_attacks.py` |
-| Evals | The 40 organizer intents and 26 custom scenarios, scored from the database: strict and adjusted success, violations, tool calls, latency, cost | `evals/` | `python -m evals.run_evals --model fake`; [Evals](#evals) |
-| Engineering | Business rules in services only; tests roll back what they write; secrets kept out of Git (gitleaks); a Render Blueprint | `render.yaml`, `backend/tests/`, [ARCHITECTURE.md](ARCHITECTURE.md) | `pytest backend/tests --run-neon`; [Deploying](#deploying) |
-| Bonus | Streaming chat with a tool trace, live tracking, voice, Hinglish, group orders, time and weather picks | `frontend/`, `backend/services/groups.py`, `backend/services/suggestions.py` | `test_chat_stream.py`, `test_groups.py`, `test_suggestions.py`; [Feature status](#feature-status) |
-
 ## Quick start for graders
 
 **1. Get a test token.** Each call creates a new user with that profile and an
