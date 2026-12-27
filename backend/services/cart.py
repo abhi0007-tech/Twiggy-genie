@@ -28,6 +28,8 @@ from backend.services.delivery import delivery_minutes
 # the tool schemas keep their storage limit and error codes; a larger quantity is
 # refused here with the existing INVALID_QUANTITY code.
 MAX_LINE_QUANTITY = 50
+# A total above this draws a warning: HIGH_TOTAL on the cart, HIGH_VALUE on the preview.
+HIGH_VALUE_TOTAL = Decimal("2000")
 
 
 class CartError(CatalogueError):
@@ -165,7 +167,7 @@ class CartService:
                 view.warning_codes.append("PROFILE_BUDGET_EXCEEDED")
         if strict and view.eta_limit_minutes is not None and view.delivery_minutes > view.eta_limit_minutes:
             reject("ETA_EXCEEDED")
-        if view.total > Decimal("2000"):
+        if view.total > HIGH_VALUE_TOTAL:
             view.warning_codes.append("HIGH_TOTAL")
         view.warning_codes = sorted(set(view.warning_codes))
         return view

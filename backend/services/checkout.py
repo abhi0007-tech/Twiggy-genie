@@ -15,7 +15,7 @@ from backend.models import (
 )
 from backend.schemas.checkout import OrderPlaced, OrderPreview, PlaceOrderRequest, PreviewOrderRequest
 from backend.schemas.profile import AddressRead
-from backend.services.cart import CartError, CartService, command
+from backend.services.cart import HIGH_VALUE_TOTAL, CartError, CartService, command
 
 
 class PreviewError(CartError):
@@ -43,7 +43,7 @@ def _warnings(view, profile):
     warnings = []
     if profile.default_budget is not None and view.total > profile.default_budget:
         warnings.append("OVER_DEFAULT_BUDGET")
-    if view.total > 2000:
+    if view.total > HIGH_VALUE_TOTAL:
         warnings.append("HIGH_VALUE")
     if any(item.safety.status == "unverified" for item in view.items):
         warnings.append("ALLERGEN_UNVERIFIED")
