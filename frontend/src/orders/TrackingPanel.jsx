@@ -113,8 +113,8 @@ function CancelOrderDialog({ open, order, onKeep, onConfirm }) {
           delivered. This can't be undone.
         </p>
         <p className="text-muted">
-          Orders can only be cancelled while they are placed or accepted. If the restaurant has moved on by the time this
-          reaches it, the order stays as it is.
+          Orders can be cancelled only until they are out for delivery. If the order has left the restaurant by the time
+          this reaches it, the order stays as it is.
         </p>
       </div>
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -138,7 +138,7 @@ export default function TrackingPanel({ tracking }) {
   const estimate = clockTime(order.estimated_delivery_at)
   const cancellable = canCancel(order)
 
-  // Once the status moves past ACCEPTED the dialog has nothing to offer.
+  // Once the order is out for delivery the dialog has nothing to offer.
   useEffect(() => {
     if (!cancellable) setConfirming(false)
   }, [cancellable])

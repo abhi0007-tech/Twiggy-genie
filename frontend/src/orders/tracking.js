@@ -4,7 +4,8 @@ import { plainMessage } from '../api/messages.js'
 
 export const STEPS = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
 const TERMINAL = new Set(['DELIVERED', 'CANCELLED'])
-const CANCELLABLE = new Set(['PLACED', 'ACCEPTED'])
+// Matches the server (backend/services/orders.py): cancel until the order is out for delivery.
+const CANCELLABLE = new Set(['PLACED', 'ACCEPTED', 'PREPARING'])
 
 export const STEP_LABELS = {
   PLACED: 'Order placed',
@@ -94,7 +95,7 @@ export function statusAnnouncement(order) {
 /** Words for a failed cancel; the server's message is the fallback. */
 export function cancelErrorMessage(error) {
   if (error?.code === 'ORDER_NOT_CANCELLABLE') {
-    return 'This order can no longer be cancelled: only placed or accepted orders can be. Its current status is shown below.'
+    return 'This order can no longer be cancelled: orders can be cancelled only until they are out for delivery. Its current status is shown below.'
   }
   if (error?.code === 'ORDER_NOT_FOUND') return "This order can't be found."
   if (error?.code === 'NETWORK_ERROR') return "Couldn't reach Twiggy Genie, so it's not certain the order was cancelled. The status below is refreshed."

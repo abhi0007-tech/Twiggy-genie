@@ -37,7 +37,7 @@ export const ERROR_MESSAGES = {
   WARNINGS_NOT_ACKNOWLEDGED: 'Tick "I understand" under the warnings, then confirm again.',
   // Orders
   ORDER_NOT_FOUND: "This order can't be found.",
-  ORDER_NOT_CANCELLABLE: 'This order can no longer be cancelled: only placed or accepted orders can be.',
+  ORDER_NOT_CANCELLABLE: 'This order can no longer be cancelled: orders can be cancelled only until they are out for delivery.',
   // Chat and the AI service
   CONVERSATION_NOT_FOUND: "This chat can't be found any more. Start a new chat to continue.",
   LLM_UNAVAILABLE: "Genie's AI service is overloaded right now. Please try again in a minute.",
