@@ -297,6 +297,15 @@ are in `backend/services/groups.py`; `backend/api/groups.py` only wraps them.
 - Chat access to group orders and weather picks. No MCP tools were added for
   them, so Genie cannot use either.
 - A rate limit on group join codes.
-- A current live deployment. An earlier backend build was deployed to Render and
-  passed a public smoke check (health, eval token, MCP tool list, search), but
-  the current code and the web app have not been deployed (**NOT VERIFIED**).
+
+## Deployment
+
+Two Render services from `render.yaml`, deployed by hand from `main`:
+- **Backend:** web service `https://twiggy-genie-l87v.onrender.com`, with MCP at
+  `/mcp`. Singapore region, next to the Neon database.
+- **Web app:** static site `https://twiggy-genie-web-ufs9.onrender.com`.
+
+The order simulator and the approval state live in the database, so a restart
+loses nothing but a chat turn still running. On 27 Dec 2026 the live backend
+passed `scripts/smoke_live.py` (13/13) and an external MCP client check (see
+README, "Deploying"). Chat on the live site is **NOT VERIFIED**.

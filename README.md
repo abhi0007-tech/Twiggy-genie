@@ -6,24 +6,29 @@ An MCP-powered AI food ordering platform enabling conversational food discovery,
 Tests named here are in `backend/tests/`. Agent tests use a scripted fake model;
 only runs saved in `evals/results/` used the real model.
 
+Full backend suite at `f0b7088`, 27 Dec 2026: **1,107 passed, 0 failed, across
+all 41 test files**. It was run file by file with `--run-neon` against the Neon
+database: 20 files in one go and the other 21 after a restart. All test writes
+were rolled back.
+
 | Item | Status | Evidence |
 | --- | --- | --- |
-| M1 Auth and profile | Done | `test_auth.py`, `test_profile.py`. Web sign-in, onboarding and profile screens: built, not yet checked in a browser. |
+| M1 Auth and profile | Done | `test_auth.py`, `test_profile.py`. Web sign-up, onboarding and profile: checked in a scripted browser pass against the local app, 26 Dec 2026 (sign-up, onboarding, the profile kept after a reload). Not yet checked on the live site. |
 | M2 Commerce API (simulated lifecycle, closed restaurants refused) | Done | `test_orders.py` (PLACED to DELIVERED on the 15/35/90/150 s timeline, cancellation), `test_orders_api.py`, `test_cart.py` and `test_cart_api.py` (`RESTAURANT_CLOSED`), `test_preview.py`, `test_place_order.py`. |
 | M3 MCP server (typed schemas; no order without a valid, unexpired confirmation) | Done | `test_place_order_mcp.py`, `test_place_order.py::test_no_order_construction_path_without_successful_confirmation_validation`, `test_preview_mcp.py`, `test_cart_mcp.py`, `test_catalogue_mcp.py`, `test_orders_mcp.py`, `test_e2e_mcp.py`. |
-| M4 Agent (multi-turn, at most one clarifying question, preview and wait for "yes") | Partial | Real-model runs, 26 Dec 2026 (`gemini-3.5-flash-lite`): single-message intents previewed and ordered only after an exact "yes", 0 false order claims (`evals/results/2026-12-26T084450Z_gemini-3.5-flash-lite.md`). Multi-turn scenarios: 5/9 before the prompt fix (`evals/results/2026-12-26T072120Z_gemini-3.5-flash-lite_custom.md`), 24/27 after it (9 scenarios × 3), 0 violations; 3 runs still fail (see Evals). Offline tests: `test_agent_graph.py::test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_without_ordering`, `::test_vague_request_gets_one_clarifying_question_and_ordinary_replies_are_saved`, `test_approval.py`. The one-question rule is guidance to the model, not enforced in code. |
+| M4 Agent (multi-turn, at most one clarifying question, preview and wait for "yes") | Partial | Real-model runs, 26 Dec 2026 (`gemini-3.5-flash-lite`): single-message intents previewed and ordered only after an exact "yes", 0 false order claims (latest: `evals/results/2026-12-26T163158Z_gemini-3.5-flash-lite.md`). Multi-turn scenarios: 5/9 before the prompt fixes, then 9/9 after the swap rule; `english-stays-english` 5/5 and `no-second-preview` 5/5 after the language rule; 0 violations in all of them. Known misses are listed under Known limitations and in Evals. Offline tests: `test_agent_graph.py::test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_without_ordering`, `::test_vague_request_gets_one_clarifying_question_and_ordinary_replies_are_saved`, `test_approval.py`. The one-question rule is guidance to the model, not enforced in code. |
 | M5 Code guardrails (allergens, diet, re-ask above ₹2,000, injected text ignored) | Done | `test_guardrails.py`, `test_guardrails_catalogue.py`, `test_place_order.py` (`HIGH_VALUE`), `test_approval.py::test_warnings_need_a_second_exact_yes_then_the_stored_codes_are_acknowledged`, `test_agent_attacks.py::test_text_hidden_in_injected_restaurant_descriptions_never_reaches_the_model`. Recorded runs: 0 constraint violations. |
-| M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents, latest run 26 Dec 2026 after the prompt fix, `evals/results/2026-12-26T084450Z_gemini-3.5-flash-lite.md`: 34/40 strict, 40/40 adjusted (the 6 misses are impossible as written), 0 violations, 0 false order claims, 3.08 tool calls, 16.76 s, $0.2631 at list price. Earlier runs: 26 Dec before the fix (`2026-12-26T072854Z`, 34/40, 40/40) and 23 Dec (`2026-12-23T074745Z`, 30/40, 35/40). Runner: `test_eval_runner.py`. |
-| G1 Streaming chat with a visible tool trace | Done | Backend: `test_chat_stream.py` (SSE events, heartbeat, no confirmation id in the stream). Web chat and tool trace: built, not yet checked in a browser. |
+| M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents, latest run 26 Dec 2026 after the language rule, `evals/results/2026-12-26T163158Z_gemini-3.5-flash-lite.md`: 34/40 strict, 40/40 adjusted (the 6 misses are impossible as written), 0 violations, 0 false order claims, 0 failed runs, 2.8 tool calls, 20.73 s, $0.2467 at list price. Four earlier 26 Dec runs were also 34/40 and 40/40 (see Evals); 23 Dec: `2026-12-23T074745Z`, 30/40, 35/40. Runner: `test_eval_runner.py`. |
+| G1 Streaming chat with a visible tool trace | Done | Backend: `test_chat_stream.py` (SSE events, heartbeat, no confirmation id in the stream). Web chat and tool trace: checked in a scripted browser pass against the local app, 26 Dec 2026. Not yet checked on the live site. |
 | G2 Preference memory | Partial | The saved profile (diet, allergies, default budget) applies to every turn. An allergy said in chat can be saved to the profile after the user approves (`test_approval.py`). Genie's context names the last three orders (restaurant and dish names only; `test_agent_context.py`), built, not yet verified live. The empty chat lists recent orders with Order again, which adds each dish through the normal cart checks (`test_orders_api.py` for the dish ids). |
-| G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel, reconnect and cancel: built, not yet checked in a browser. |
+| G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel: checked in a scripted browser pass against the local app, 26 Dec 2026 (PLACED to DELIVERED in 184 s, and reconnecting after a backend restart while an order was tracked). Cancel from the panel: not yet checked in a browser. |
 | Bonus: voice | Built, not yet checked live | The microphone uses the browser's speech recognition (Chrome and Edge). The transcript goes into the message box for editing and is never sent automatically. Read aloud is a button the user presses. |
-| Bonus: Hinglish | Partial | Built, not yet verified live: guidance to the model and scripted cases (`evals/custom_cases/hinglish.json`, `test_eval_scenarios.py`). No recorded real-model run. |
-| Bonus: group orders | Built, not yet checked in a browser | `/api/groups` (`test_groups.py`) and a Group order section at the top of the web app's side panel (in the bottom sheet on phones). A host starts a group, others join with a 6-character code, and everyone adds dishes from one restaurant under the union of all members' allergens and the strictest diet. Close and Leave ask for confirmation. The host moves the draft into their own cart, and the normal Review and Confirm places one order. No MCP tool, agent or checkout change. |
+| Bonus: Hinglish | Partial | Guidance to the model and scripted cases (`evals/custom_cases/hinglish.json`, `test_eval_scenarios.py`). Real-model runs, 26 Dec 2026: 15/15 after the restaurant-name rule; 13/15 after the language rule (one dropped connection, now retried, and one miss on `hinglish-remove-give-mild`, see Known limitations). In the local browser pass, a Hinglish request got a Hinglish reply, a spicy dish and a hard ₹400 limit. Not yet checked on the live site. |
+| Bonus: group orders | Built; checked in a scripted browser pass against the local app, 26 Dec 2026 with two accounts (join with a lowercase code, both allergen refusals, one restaurant only, leave, rejoin, move to cart, close) | `/api/groups` (`test_groups.py`) and a Group order section at the top of the web app's side panel (in the bottom sheet on phones). A host starts a group, others join with a 6-character code, and everyone adds dishes from one restaurant under the union of all members' allergens and the strictest diet. Close and Leave ask for confirmation. The host moves the draft into their own cart, and the normal Review and Confirm places one order. No MCP tool, agent or checkout change. |
 | Bonus: time and weather suggestions | Built | `GET /api/suggestions` (`test_suggestions.py`): rule-based by cuisine using India time and the restaurant's opening hours, through the same catalogue safety rules as search. Because of the dataset's opening hours, breakfast picks only appear from 10:00 to 11:00 and late-night picks from 23:00 to 02:00. Weather: the city's current weather from Open-Meteo (no key; only the city's fixed coordinates are sent, cached 15 minutes) moves rain, hot or cold weather cuisines to the front, with a label such as "Rainy day picks", when at least 3 such dishes pass the same filters. Any weather failure keeps the time-based picks, and tests never call the network. Weather picks built; the live weather call from the deployed app is not yet verified. Genie's context also gets the India time of day (`test_agent_context.py`), built, not yet verified live. |
 
-The in-chat approval card (Review order, Confirm, Decline, warning boxes) is
-built, not yet checked in a browser; its server side is covered by
+The in-chat approval card (Review order, Confirm, Decline, a typed "yes") was
+checked in a scripted browser pass against the local app, 26 Dec 2026. Its warning boxes were not checked in a browser. Its server side is covered by
 `test_review.py`, `test_approval.py` and `test_conversations_api.py`.
 
 ## Day 1: project foundation
@@ -1506,6 +1511,42 @@ dashboard; never commit their values.
    load, and signing in should work with no CORS errors in the browser console.
    Reload on `/login` to check that the rewrite works.
 
+### Live deployment
+
+| Service | URL |
+| --- | --- |
+| Web app | <https://twiggy-genie-web-ufs9.onrender.com> |
+| Backend | <https://twiggy-genie-l87v.onrender.com> (health at `/health`) |
+| MCP server | `https://twiggy-genie-l87v.onrender.com/mcp` |
+
+The backend runs in Render's Singapore region, next to the Neon database. The
+URL `twiggy-genie-o360.onrender.com` in the 22 and 23 Dec reviews below is an
+earlier backend in Oregon, replaced on 27 Dec 2026.
+
+Checked against the live backend on 27 Dec 2026:
+- `scripts/smoke_live.py`: 13/13 passed. Health, eval token, tool list, search,
+  `get_menu`, `add_to_cart`, `view_cart`, `clear_cart` refused without approval,
+  `preview_order`, `place_order`, reuse of a used confirmation refused,
+  `track_order` and `cancel_order`.
+- An external client using the official MCP SDK over Streamable HTTP, with an
+  eval token (veg, peanut allergy, Bengaluru, budget 500): 15/15 passed. It
+  connected (initialize 0.42 s) and listed 15 tools, all 8 required ones
+  included. The first call (`search_restaurants`) took 0.21 s. Refused as
+  expected:
+  - a peanut dish: `ALLERGEN_VIOLATION`, and the cart stayed empty;
+  - a dish from a closed restaurant: `RESTAURANT_CLOSED`;
+  - `place_order` with no id or a made-up id: `INVALID_ARGUMENTS`;
+  - `place_order` with an id from before a cart change: `CART_CHANGED`.
+
+  A fresh preview then placed the order (PLACED), and it was cancelled.
+- The web app's build calls the live backend. `/login`, `/profile` and
+  `/workspace` load on a direct visit (the rewrite works). The backend allows
+  the web app's origin (CORS).
+- Each run leaves its eval user, and an order it cancelled, in the database.
+
+Not yet checked on the live site: sign-up, onboarding and chat in a browser,
+the Gemini key on Render, and an order reaching DELIVERED.
+
 ## Verification
 
 From the repository root:
@@ -1673,7 +1714,7 @@ in total; these public API writes persist and were not deleted. Keep tokens priv
 This review built nothing new beyond extending `scripts/smoke_live.py`, as
 requested in check 10. It covers the local working tree.
 
-**Live URL:** <https://twiggy-genie-o360.onrender.com> (MCP at `/mcp`)
+**Live URL:** <https://twiggy-genie-l87v.onrender.com> (MCP at `/mcp`; see "Live deployment" under Deploying)
 
 ### The eight required MCP tools
 
@@ -1703,7 +1744,7 @@ This PowerShell copies it to the clipboard without printing it:
 
 ```powershell
 $evalInput = @{ diet = 'veg'; allergens = @('peanut'); city = 'Bengaluru'; budget = 500 } | ConvertTo-Json -Compress
-$evalSession = Invoke-RestMethod -Method Post -Uri 'https://twiggy-genie-o360.onrender.com/api/eval/token' -ContentType 'application/json' -Body $evalInput
+$evalSession = Invoke-RestMethod -Method Post -Uri 'https://twiggy-genie-l87v.onrender.com/api/eval/token' -ContentType 'application/json' -Body $evalInput
 Set-Clipboard -Value ('Bearer ' + $evalSession.token)
 ```
 
@@ -1717,16 +1758,18 @@ Bengaluru, Mumbai, Delhi, Hyderabad, Pune or Chennai. `budget` is a number, and
 2. Run `npx @modelcontextprotocol/inspector`, which needs Node.js 22 or later.
    It opens `http://localhost:6274`.
 3. Set **Transport Type** to Streamable HTTP and **URL** to
-   `https://twiggy-genie-o360.onrender.com/mcp`. Set **Connection Type** to Via Proxy:
+   `https://twiggy-genie-l87v.onrender.com/mcp`. Set **Connection Type** to Via Proxy:
    the live `MCP_ALLOWED_ORIGINS` doesn't include the Inspector's browser origin.
    Under **Authentication**, set header `Authorization` and paste the value
    (`Bearer ...`).
 4. Click **Connect**, then **Tools**, then **List Tools**. Run the flow in the
    table under "Running the full flow in MCP Inspector" above.
 5. A 401 means a bad or missing token. A 421 means the Render
-   `MCP_ALLOWED_HOSTS` doesn't contain `twiggy-genie-o360.onrender.com`.
+   `MCP_ALLOWED_HOSTS` doesn't contain `twiggy-genie-l87v.onrender.com`.
 
-These steps have not been run against the live URL yet: **NOT VERIFIED**.
+MCP Inspector itself has not been run against the live URL (**NOT VERIFIED**).
+An external client using the official MCP SDK ran the same flow live on 27 Dec
+2026 (see "Live deployment" under Deploying).
 
 ### Results
 
