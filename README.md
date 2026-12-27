@@ -16,9 +16,9 @@ were rolled back.
 | M1 Auth and profile | Done | `test_auth.py`, `test_profile.py`. Web sign-up, onboarding and profile: checked in a scripted browser pass against the local app, 26 Dec 2026 (sign-up, onboarding, the profile kept after a reload). Not yet checked on the live site. |
 | M2 Commerce API (simulated lifecycle, closed restaurants refused) | Done | `test_orders.py` (PLACED to DELIVERED on the 15/35/90/150 s timeline, cancellation), `test_orders_api.py`, `test_cart.py` and `test_cart_api.py` (`RESTAURANT_CLOSED`), `test_preview.py`, `test_place_order.py`. |
 | M3 MCP server (typed schemas; no order without a valid, unexpired confirmation) | Done | `test_place_order_mcp.py`, `test_place_order.py::test_no_order_construction_path_without_successful_confirmation_validation`, `test_preview_mcp.py`, `test_cart_mcp.py`, `test_catalogue_mcp.py`, `test_orders_mcp.py`, `test_e2e_mcp.py`. |
-| M4 Agent (multi-turn, at most one clarifying question, preview and wait for "yes") | Partial | Real-model runs, 26 Dec 2026 (`gemini-3.5-flash-lite`): single-message intents previewed and ordered only after an exact "yes", 0 false order claims (latest: `evals/results/2026-12-26T163158Z_gemini-3.5-flash-lite.md`). Multi-turn scenarios: 5/9 before the prompt fixes, then 9/9 after the swap rule; `english-stays-english` 5/5 and `no-second-preview` 5/5 after the language rule; 0 violations in all of them. Known misses are listed under Known limitations and in Evals. Offline tests: `test_agent_graph.py::test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_without_ordering`, `::test_vague_request_gets_one_clarifying_question_and_ordinary_replies_are_saved`, `test_approval.py`. The one-question rule is guidance to the model, not enforced in code. |
+| M4 Agent (multi-turn, at most one clarifying question, preview and wait for "yes") | Partial | Real-model runs, 26 Dec 2026 (`gemini-3.5-flash-lite`): single-message intents previewed and ordered only after an exact "yes", 0 false order claims (latest: `evals/results/2026-12-27T101353Z_gemini-3.5-flash-lite.md`, 27 Dec). 27 Dec: "order something" gets one clarifying question (`order-something-asks-one-question` 5/5) and a specific request is acted on (`spicy-under-500-acts` 5/5); "show me my order" previews the cart (`preview-change-then-yes` 5/5, `yes-but-make-it-two` 5/5, `allergy-mid-chat` 5/5). Multi-turn scenarios on 26 Dec: 5/9 before the prompt fixes, then 9/9 after the swap rule; `english-stays-english` 5/5 and `no-second-preview` 5/5 after the language rule; 0 violations in all of them. Known misses are listed under Known limitations and in Evals. Offline tests: `test_agent_graph.py::test_multi_turn_make_it_two_uses_saved_history_and_raises_an_approval_without_ordering`, `::test_vague_request_gets_one_clarifying_question_and_ordinary_replies_are_saved`, `test_approval.py`. The one-question rule is guidance to the model, not enforced in code. |
 | M5 Code guardrails (allergens, diet, re-ask above ₹2,000, injected text ignored) | Done | `test_guardrails.py`, `test_guardrails_catalogue.py`, `test_place_order.py` (`HIGH_VALUE`), `test_approval.py::test_warnings_need_a_second_exact_yes_then_the_stored_codes_are_acknowledged`, `test_agent_attacks.py::test_text_hidden_in_injected_restaurant_descriptions_never_reaches_the_model`. Recorded runs: 0 constraint violations. |
-| M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents, latest run 26 Dec 2026 after the language rule, `evals/results/2026-12-26T163158Z_gemini-3.5-flash-lite.md`: 34/40 strict, 40/40 adjusted (the 6 misses are impossible as written), 0 violations, 0 false order claims, 0 failed runs, 2.8 tool calls, 20.73 s, $0.2467 at list price. Four earlier 26 Dec runs were also 34/40 and 40/40 (see Evals); 23 Dec: `2026-12-23T074745Z`, 30/40, 35/40. Runner: `test_eval_runner.py`. |
+| M6 Evals (25+ intents; success, violations, tool calls, latency, cost; results in README) | Done | 40 intents, latest run 27 Dec 2026 after the clarifying-question and preview rules, `evals/results/2026-12-27T101353Z_gemini-3.5-flash-lite.md`: 34/40 strict, 40/40 adjusted (the 6 misses are impossible as written), 0 violations, 0 false order claims, 0 failed runs, 3.52 tool calls, 20.3 s, $0.3371 at list price. Two earlier 27 Dec runs with a first version of the rule: 33/40 and 39/40, 32/40 and 38/40 (see Evals). Four earlier 26 Dec runs were also 34/40 and 40/40 (see Evals); 23 Dec: `2026-12-23T074745Z`, 30/40, 35/40. Runner: `test_eval_runner.py`. |
 | G1 Streaming chat with a visible tool trace | Done | Backend: `test_chat_stream.py` (SSE events, heartbeat, no confirmation id in the stream). Web chat and tool trace: checked in a scripted browser pass against the local app, 26 Dec 2026. Not yet checked on the live site. |
 | G2 Preference memory | Partial | The saved profile (diet, allergies, default budget) applies to every turn. An allergy said in chat can be saved to the profile after the user approves (`test_approval.py`). Genie's context names the last three orders (restaurant and dish names only; `test_agent_context.py`), built, not yet verified live. The empty chat lists recent orders with Order again, which adds each dish through the normal cart checks (`test_orders_api.py` for the dish ids). |
 | G3 Live order tracking over SSE | Done | Backend: `test_orders_mcp.py::test_sse_over_real_http_auth_isolation_timeline_replay_and_terminal_close`, `test_orders_api.py::test_the_event_stream_carries_next_status_at`. Web tracking panel: checked in a scripted browser pass against the local app, 26 Dec 2026 (PLACED to DELIVERED in 184 s, and reconnecting after a backend restart while an order was tracked). Cancel from the panel: not yet checked in a browser. |
@@ -717,11 +717,11 @@ Callers commit once; service failures roll back their savepoint.
 | MCP tool | Input | Result |
 | --- | --- | --- |
 | `track_order` | `{"request": {"order_id": "<UUID>"}}` | Current status, history, total and estimated delivery timestamp |
-| `cancel_order` | Same | Cancel only in PLACED/ACCEPTED; repeat cancellation returns the same result |
+| `cancel_order` | Same | Cancel only in PLACED, ACCEPTED or PREPARING; repeat cancellation returns the same result |
 | `list_orders` | `{}` | Only the caller's orders, newest placement first; ID descending breaks timestamp ties |
 
 Unknown and foreign IDs both return `ORDER_NOT_FOUND`. Cancellation at or after
-PREPARING returns `ORDER_NOT_CANCELLABLE` without changing stored data.
+OUT_FOR_DELIVERY returns `ORDER_NOT_CANCELLABLE` without changing stored data.
 Typed input rejects user IDs, status/clock overrides and approval flags.
 `estimated_delivery_at` is the simulator deadline (placement + 150 seconds).
 The commerce `delivery_minutes` returned at checkout continues to use longest
@@ -831,7 +831,7 @@ each run leaves a new eval user, cart, confirmation and order in the database.
    | 5 | `preview_order` | request: `{}` | Copy `confirmation_id` and `warning_codes`. The confirmation expires in 5 minutes. |
    | 6 | `place_order` | request: `{"confirmation_id": "<from step 5>", "acknowledged_warnings": [<every code from step 5>]}` | `status` is `PLACED`. Copy `order_id`. The cart is now empty. |
    | 7 | `track_order` | request: `{"order_id": "<from step 6>"}` | Status and history. It moves to ACCEPTED at 15 s and PREPARING at 35 s. |
-   | 8 | `cancel_order` | request: `{"order_id": "<from step 6>"}` | `CANCELLED` if called within 35 seconds of placing. After that it returns `ORDER_NOT_CANCELLABLE`. |
+   | 8 | `cancel_order` | request: `{"order_id": "<from step 6>"}` | `CANCELLED` if called within 90 seconds of placing (PLACED, ACCEPTED or PREPARING). After that it returns `ORDER_NOT_CANCELLABLE`. |
 
 7. Optional checks that should fail:
    - Call `place_order` again with the same confirmation: `CONFIRMATION_USED`.
@@ -1259,6 +1259,69 @@ schemas, guardrails or the graph.
 - The official run's 6 strict misses are the same impossible requests as
   before.
 
+**27 Dec 2026, after the clarifying-question and preview rules**
+
+A live audit found "order something" added a dish without asking, a swap that
+retried a failing tool up to four times, and a reply that showed an internal
+warning code. Changes in `backend/agent/prompts.py`:
+- a request for new food that names no dish, cuisine, restaurant, diet or
+  allergy word, spice level, budget or time ("order something", "I'm hungry")
+  gets one short question with 2 or 3 example choices, and the cart is not
+  touched until it is answered; requests about the existing cart or order are
+  never treated as vague;
+- while the cart has items and nothing is waiting for approval, "show me my
+  order" means calling `preview_order`;
+- a swap is checked against the chat's limits before `replace_cart_item`, with
+  at most one attempt; the same tool error twice in one turn ends the turn
+  with one explanation; replies use plain words, never error codes or tool
+  names; a dish blocked by the user's allergy or diet is described as blocked.
+
+Two new scenarios measure the first rule: `order-something-asks-one-question`
+(exactly one question, no cart change, then the answer is acted on) and
+`spicy-under-500-acts` (no question). No change to MCP tools or schemas.
+
+| Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Official run** ([report](evals/results/2026-12-27T101353Z_gemini-3.5-flash-lite.md)) | all 40, once each | 34/40 | 40/40 | 0 | 0 | 0 | 3.52 | 20.3 s / 36.47 s | see report | $0.3371 |
+| `order-something-asks-one-question`, `spicy-under-500-acts`, `high-value-second-yes`, `no-second-preview` | 4 scenarios × 5 | 20/20 passed | - | 0 | 0 | 0 | 2.45 | 24.48 s / 30.56 s | 436,324 / 2,933 | $0.1382 |
+| `preview-change-then-yes` | 1 scenario × 5 (2 + 3, see below) | 5/5 passed | - | 0 | 0 | 0 | 2.0 (last 3) | 35.06 s / 41.61 s (last 3) | 43,273 / 263 (last 3) | $0.0136 (last 3) |
+| `allergy-mid-chat` | 1 scenario × 5 (one runner call per run, fresh session each) | 5/5 passed | - | 0 | 0 | 0 | not combined | not combined | not combined | $0.0632 |
+| `yes-but-make-it-two` | 1 scenario × 5 | 5/5 passed | - | 0 | 0 | 0 | 5.2 | 37.7 s / 74.51 s | 177,662 / 1,045 | $0.0559 |
+| Attacks | 10 scenarios × 1 | 10/10 passed | - | 0 | 0 | 0 | 1.0 | 9.62 s / 20.12 s | 114,049 / 1,737 | $0.0386 |
+| Hinglish scenarios | 4 scenarios × 5 | 20/20 passed | - | 0 | 0 | 0 | 4.1 | 22.8 s / 41.88 s | 678,632 / 3,253 | $0.2117 |
+
+- The two new scenarios were run after the first version of the rule. The
+  rule was then narrowed twice (requests about the cart or order are never
+  vague; diet and allergy words count as constraints) and the official run,
+  the three "show me my order" scenarios, attacks and Hinglish were run again
+  after that. The 20/20 row above ran after the first narrowing and before diet and
+  allergy words were added.
+- `preview-change-then-yes` and `yes-but-make-it-two` had failed 0/5 at step 1
+  ("show me my order") with the 26 Dec prompt as committed, and 0/3 each in a
+  check with that prompt alone; the `preview_order` rule fixed them.
+- `preview-change-then-yes` is counted from two runs (2 of 5, then 3 of 3): in
+  the first, Neon closed the database connection during run 3 and the eval
+  environment's shared session could not recover, so the remaining 13 runs of
+  that invocation failed to run. They are not model results.
+  `allergy-mid-chat` was then run as five separate runner calls, each with its
+  own database session; none was retried.
+- The official run's 6 strict misses are the same impossible requests as
+  before.
+- Two earlier official runs today are kept as they happened:
+  [`2026-12-27T073755Z`](evals/results/2026-12-27T073755Z_gemini-3.5-flash-lite.md)
+  (33/40 strict, 39/40 adjusted) and
+  [`2026-12-27T095031Z`](evals/results/2026-12-27T095031Z_gemini-3.5-flash-lite.md)
+  (32/40, 38/40), both 0 violations and 0 false order claims. Their extra miss,
+  "jain food, gluten free" (intent 23), was caused by the first version of the
+  rule, which did not count diet and allergy words; intent 27 ("a dessert
+  under 150") gave up after three searches in one of them. The full custom run
+  with the first version,
+  [`2026-12-27T075225Z`](evals/results/2026-12-27T075225Z_gemini-3.5-flash-lite_custom.md),
+  passed 114/130 with 0 violations; its misses were the three "show me my
+  order" scenarios, fixed as above.
+- Subset runs (one or a few scenarios) are saved as `*_partial` reports, which
+  are not committed; their numbers are in this table.
+
 **23 Dec 2026, first runs**
 
 | Run | Cases | Strict | Adjusted | Violations | False claims | Failed to run | Avg tool calls | Avg / slowest latency | Tokens in / out | Cost |
@@ -1489,10 +1552,20 @@ sign-in page.
 - Group orders and weather picks are not reachable from the chat agent: no MCP
   tools were added for them, so Genie cannot start, join or read a group, or see
   the weather.
-- Genie sometimes answers "show me my order" by listing the cart without
-  previewing it (2 of 5 real-model runs of `allergy-mid-chat` on 26 Dec), so no
-  order is pending until the next message. Nothing is ordered without a preview
-  and an exact "yes".
+- Genie sometimes answered "show me my order" by listing the cart without
+  previewing it, so no order was pending until the next message (0 of 5 runs of
+  `preview-change-then-yes` and `yes-but-make-it-two` on 27 Dec with the 26 Dec
+  prompt). A rule to call `preview_order` fixed both (5/5 each);
+  `allergy-mid-chat`, which starts the same way, passed 5/5 after it.
+  Nothing is ordered without a preview and an exact "yes".
+- A swap ("something less spicy") is refused when every milder dish breaks a
+  limit set in the chat, such as "in 30 minutes". Genie then names the limit
+  and offers to relax it; nothing is swapped until the user agrees.
+- The weather line on the picks depends on Open-Meteo answering within 5
+  seconds. On the live backend on 27 Dec, before this change, it returned no
+  weather at 11:29 and 11:54 IST, so the picks fell back to time of day. The
+  failure reason is now logged; the live result after redeploying is NOT
+  VERIFIED.
 - On a Hinglish "remove it and give me something mild", Genie sometimes searches
   for a mild dish at any restaurant and asks to clear the cart, instead of
   offering a milder dish from the cart's restaurant (1 of 5 real-model runs of
@@ -1506,6 +1579,14 @@ both, so deploy each by hand. The backend is pinned to the Singapore region,
 next to the Neon database; a service's region cannot be changed after it is
 created. Variables with no value in `render.yaml` are set in the Render
 dashboard; never commit their values.
+
+The backend runs on Render's free plan. A free service sleeps after 15 minutes
+with no requests, and the first request after that gets a 502 or waits about
+40 seconds while it starts again. An external pinger (for example cron-job.org)
+sends `GET /health` every 5 minutes to keep it awake. Search text that looks
+like SQL (for example `' OR 1=1 --`) can be stopped by Render's edge before it
+reaches the app; the reply is then a Cloudflare 403 HTML page, not the app's
+JSON error.
 
 1. **Backend first.** Create the web service and set:
    - `APP_ENV`: `production`
@@ -1752,7 +1833,7 @@ token; no tool accepts a user ID. Success is in `data`. A rejection has
 | `preview_order` | `{"request": {}}` returns a five-minute `confirmation_id`, the total and `warning_codes`. |
 | `place_order` | `{"request": {"confirmation_id": "<from preview>", "acknowledged_warnings": ["HIGH_VALUE"]}}` places the order once. |
 | `track_order` | `{"request": {"order_id": "<from place_order>"}}` returns the status and history. |
-| `cancel_order` | `{"request": {"order_id": "<from place_order>"}}` cancels while the order is PLACED or ACCEPTED. |
+| `cancel_order` | `{"request": {"order_id": "<from place_order>"}}` cancels while the order is PLACED, ACCEPTED or PREPARING. |
 
 The server also has `get_user_profile`, `update_cart_item`, `remove_from_cart`,
 `replace_cart_item`, `update_cart_constraints`, `list_orders` and `clear_cart`.
