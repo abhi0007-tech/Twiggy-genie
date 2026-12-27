@@ -51,7 +51,7 @@ ERROR_WORDS = {
     "RESTAURANT_MISMATCH": "the dishes are from different restaurants",
     "EMPTY_CART": "your cart is empty",
     "ORDER_NOT_FOUND": "that order could not be found",
-    "ORDER_NOT_CANCELLABLE": "the order can no longer be cancelled (only before it is being prepared)",
+    "ORDER_NOT_CANCELLABLE": "the order can no longer be cancelled (only until it is out for delivery)",
     "PROFILE_REQUIRED": "your profile is not set up",
     "INVALID_LIMIT_CHANGE": "the new limit would not raise or remove the current one",
 }

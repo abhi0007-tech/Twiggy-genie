@@ -151,8 +151,8 @@ flowchart LR
    The web app reconnects after a drop with a capped backoff, and after a reload
    it resumes the newest active order (`GET /api/orders?active=true`).
 7. **Cancel.** The user's Cancel button sends `POST /api/orders/{id}/cancel` with
-   `{"confirm": true}`. `OrderService.cancel_order` allows it only in PLACED or
-   ACCEPTED and returns `ORDER_NOT_CANCELLABLE` (409) otherwise. In chat, the
+   `{"confirm": true}`. `OrderService.cancel_order` allows it only in PLACED,
+   ACCEPTED or PREPARING and returns `ORDER_NOT_CANCELLABLE` (409) otherwise. In chat, the
    model can only request a cancellation with `ask_user_approval`, and the user
    has to confirm it before `ProtectedActions.cancel_order` runs.
 

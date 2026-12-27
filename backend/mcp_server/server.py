@@ -465,7 +465,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         """Cancel an owned order only after the user explicitly approved cancellation.
 
         Pass request={"order_id": "<UUID>"}. Allowed only while the current status is
-        PLACED or ACCEPTED; otherwise ORDER_NOT_CANCELLABLE. Cancelling an already
+        PLACED, ACCEPTED or PREPARING; otherwise ORDER_NOT_CANCELLABLE. Cancelling an already
         cancelled order is safe and changes nothing. Unknown/foreign IDs return
         ORDER_NOT_FOUND. Returns current status and history. Never invent approval.
         The Twiggy agent must call this through trusted button-approval code and

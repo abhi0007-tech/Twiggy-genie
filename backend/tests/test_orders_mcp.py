@@ -154,7 +154,7 @@ def test_order_tools_over_real_http_isolation_cancellation_and_concurrent_tracki
             cancelled = success_payload(await call(0, "cancel_order", placed[0]["order_id"]), OrderRead)
             assert cancelled["status"] == "CANCELLED"
             assert success_payload(await call(0, "cancel_order", placed[0]["order_id"]), OrderRead) == cancelled
-            clock.now = starts[1] + timedelta(seconds=35)
+            clock.now = starts[1] + timedelta(seconds=90)
             assert error_code(await call(1, "cancel_order", placed[1]["order_id"])) == "ORDER_NOT_CANCELLABLE"
             clock.now = starts[1] + timedelta(seconds=150)
             results = await asyncio.gather(*(call(1, "track_order", placed[1]["order_id"]) for _ in range(3)))

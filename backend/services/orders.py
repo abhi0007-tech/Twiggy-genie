@@ -15,6 +15,10 @@ from backend.simulator.orders import (TERMINAL_STATUSES, TIMELINE, due_transitio
                                      next_status_at, utc_now)
 
 
+# Cancel is allowed until the order leaves the restaurant (PREPARING ends at 90 s).
+CANCELLABLE = frozenset({"PLACED", "ACCEPTED", "PREPARING"})
+
+
 class OrderError(CatalogueError):
     pass
 
@@ -91,9 +95,9 @@ class OrderService:
                 return self._read(order)
             now = self.clock()
             self._advance(order, now)
-            if order.status not in {"PLACED", "ACCEPTED"}:
+            if order.status not in CANCELLABLE:
                 # The savepoint also undoes catch-up writes on rejection.
-                raise OrderError("ORDER_NOT_CANCELLABLE", "Only PLACED or ACCEPTED orders can be cancelled.", 409)
+                raise OrderError("ORDER_NOT_CANCELLABLE", "Only PLACED, ACCEPTED or PREPARING orders can be cancelled.", 409)
             order.status = "CANCELLED"
             self.session.add(OrderStatusHistory(order_id=order.id, status="CANCELLED",
                 created_at=max(now, *(entry.created_at for entry in self._history(order)))))

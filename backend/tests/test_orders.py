@@ -104,8 +104,8 @@ class TestOrderService:
             assert [(entry.status, entry.created_at) for entry in again.history] == due_transitions(start, start + timedelta(seconds=150))
             restarted.commit()
 
-    @pytest.mark.parametrize("seconds,allowed", [(0, True), (15, True), (34.999, True),
-                                                 (35, False), (90, False), (150, False)])
+    @pytest.mark.parametrize("seconds,allowed", [(0, True), (15, True), (34.999, True), (35, True),
+                                                 (89.999, True), (90, False), (150, False)])
     def test_cancel_in_every_state_and_idempotence(self, cart_context, seconds, allowed):
         session = cart_context[0]
         placed = make_order(cart_context)

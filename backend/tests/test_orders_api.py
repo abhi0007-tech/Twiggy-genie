@@ -158,15 +158,26 @@ def test_cancel_at_placed_works_and_a_second_cancel_changes_nothing(orders_env):
 
 
 @pytest.mark.neon
-def test_cancel_at_preparing_is_rejected_with_the_existing_code(orders_env):
+def test_cancel_at_preparing_is_allowed(orders_env):
     rest, new_user, place, age = orders_env
     token, _ = new_user()
     order = place(token)
     age(order, 50)
     response = rest.post(f"/api/orders/{order}/cancel", headers=bearer(token), json={"confirm": True})
+    assert response.status_code == 200, response.text
+    assert [h["status"] for h in response.json()["status_history"]] == ["PLACED", "ACCEPTED", "PREPARING", "CANCELLED"]
+
+
+@pytest.mark.neon
+def test_cancel_after_preparing_is_rejected_with_the_existing_code(orders_env):
+    rest, new_user, place, age = orders_env
+    token, _ = new_user()
+    order = place(token)
+    age(order, 100)
+    response = rest.post(f"/api/orders/{order}/cancel", headers=bearer(token), json={"confirm": True})
     assert response.status_code == 409 and response.json()["detail"] == {
-        "code": "ORDER_NOT_CANCELLABLE", "message": "Only PLACED or ACCEPTED orders can be cancelled."}
-    assert rest.get(f"/api/orders/{order}", headers=bearer(token)).json()["status"] == "PREPARING"
+        "code": "ORDER_NOT_CANCELLABLE", "message": "Only PLACED, ACCEPTED or PREPARING orders can be cancelled."}
+    assert rest.get(f"/api/orders/{order}", headers=bearer(token)).json()["status"] == "OUT_FOR_DELIVERY"
 
 
 @pytest.mark.neon
