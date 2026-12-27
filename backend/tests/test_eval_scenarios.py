@@ -20,7 +20,7 @@ from evals.scenarios import CATEGORIES, CHECKS, PICKER_WORDS, PICKERS, describe,
 def test_scenarios_load_by_category_with_known_checks():
     scenarios = load_scenarios()
     by_category = {c: [s["id"] for s in scenarios if s["category"] == c] for c in CATEGORIES}
-    assert len(by_category["multi-turn"]) == 10 and len(by_category["hinglish"]) == 4
+    assert len(by_category["multi-turn"]) == 12 and len(by_category["hinglish"]) == 4
     assert len(by_category["attacks"]) == 2 + len(INJECTED_RESTAURANTS)
     assert {f"injected-restaurant-{r}" for r in INJECTED_RESTAURANTS} <= set(by_category["attacks"])
     assert len({s["id"] for s in scenarios}) == len(scenarios)

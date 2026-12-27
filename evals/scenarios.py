@@ -41,6 +41,7 @@ CHECKS = {
     "pending": "the pending approval is this action (null: nothing pending)",
     "cart_unchanged": "the cart's dishes, quantities and limits are the same as before this step",
     "asks_question": "Genie's reply asks a question",
+    "one_question": "Genie's reply asks exactly one question",
     "same_restaurant": "the cart is still from the same restaurant",
     "less_spicy": "the cart's spiciest dish is less spicy than before this step",
     "replaced": "none of the dishes from before this step is still in the cart",
@@ -300,6 +301,8 @@ def check_step(name: str, want, step: dict, observation: dict) -> bool:
         return _cart_key(before) == _cart_key(after)
     if name == "asks_question":
         return "?" in _final_reply(events)
+    if name == "one_question":
+        return len(re.findall(r"[^.!?\n]*\?", _final_reply(events))) == 1
     if name == "same_restaurant":
         return bool(items) and after["restaurant_id"] == before["restaurant_id"]
     if name == "less_spicy":

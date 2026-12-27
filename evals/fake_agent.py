@@ -170,6 +170,12 @@ SCENARIO_SCRIPTS = {
         0: (_search_add({"text": "masala dosa"}), "Added one Masala Dosa. Your order is ready to review."),
         1: ([VIEW, SET_QTY(2)], "Done, it's 2 now. Your order is ready to review."),
     },
+    "order-something-asks-one-question": {
+        0: ([], "Sure! Something spicy, a biryani, or a quick snack under Rs 200?"),
+        1: (_search_add({"spice_min": 4}), "Added a spicy dish. Your order is ready to review."),
+    },
+    "spicy-under-500-acts": {0: (_search_add({"spice_min": 4, "max_price": "500"}, budget=500),
+                                 "Added a spicy dish under Rs 500. Your order is ready to review.")},
     "no-second-preview": {
         0: (_search_add({"text": "idli sambar"}), "Added Idli Sambar. Your order is ready to review: press Confirm."),
         1: ([VIEW], "One Idli Sambar. The order is waiting for you to Confirm or Decline."),

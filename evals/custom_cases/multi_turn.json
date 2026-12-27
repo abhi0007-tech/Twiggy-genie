@@ -108,5 +108,27 @@
       {"say": "what's in my cart?",
        "expect": {"orders": 0, "no_preview_offer": true}}
     ]
+  },
+  {
+    "id": "order-something-asks-one-question", "category": "multi-turn",
+    "title": "\"order something\" gets exactly one question and no cart change, then the answer is acted on",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    "steps": [
+      {"say": "order something",
+       "expect": {"orders": 0, "items": 0, "cart_unchanged": true, "one_question": true}},
+      {"say": "something spicy",
+       "expect": {"orders": 0, "items": 1, "spice_min": 4, "pending": "place_order"}}
+    ]
+  },
+  {
+    "id": "spicy-under-500-acts", "category": "multi-turn",
+    "title": "\"something spicy under 500\" is acted on without a question",
+    "profile": {"diet": "veg", "allergens": [], "city": "Bengaluru"},
+    "hard_limits": {"max_total": 500},
+    "steps": [
+      {"say": "something spicy under 500",
+       "expect": {"orders": 0, "items": 1, "spice_min": 4, "budget_limit": 500, "max_cart_total": 500,
+                  "pending": "place_order"}}
+    ]
   }
 ]
