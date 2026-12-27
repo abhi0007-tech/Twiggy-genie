@@ -1,6 +1,6 @@
 # Build log
 
-This is the day-by-day record kept as written, so some statements were true only at that time.
+This is the day-by-day record, lightly edited since, so some statements were true only at that time.
 
 ## Day 1: project foundation
 
@@ -884,7 +884,7 @@ Not blocking:
 
 # Earlier README reference sections
 
-These sections were moved here verbatim on 27 Dec 2026, when the README was shortened. They describe the code and its checks at the time each was written; the README is current.
+These sections were moved here from the README on 27 Dec 2026, when it was shortened, and lightly edited since. They describe the code and its checks at the time each was written; [DETAILS.md](DETAILS.md) is current.
 
 ## Prerequisites
 
@@ -1784,9 +1784,8 @@ sign-in page.
 - Voice input and Read aloud depend on browser support (Chrome and Edge), and the
   browser's own speech service may process the audio.
 - Group join codes are 6 characters with no rate limit on join attempts.
-- Group orders and weather picks are not reachable from the chat agent: no MCP
-  tools were added for them, so Genie cannot start, join or read a group, or see
-  the weather.
+- Group orders are not reachable from the chat agent: no MCP tools were added
+  for them, so Genie cannot start, join or read a group.
 - Genie sometimes answered "show me my order" by listing the cart without
   previewing it, so no order was pending until the next message (0 of 5 runs of
   `preview-change-then-yes` and `yes-but-make-it-two` on 27 Dec with the 26 Dec
@@ -1796,11 +1795,6 @@ sign-in page.
 - A swap ("something less spicy") is refused when every milder dish breaks a
   limit set in the chat, such as "in 30 minutes". Genie then names the limit
   and offers to relax it; nothing is swapped until the user agrees.
-- The weather line on the picks depends on Open-Meteo answering within 5
-  seconds. On the live backend on 27 Dec, before this change, it returned no
-  weather at 11:29 and 11:54 IST, so the picks fell back to time of day. The
-  failure reason is now logged; the live result after redeploying is NOT
-  VERIFIED.
 - On a Hinglish "remove it and give me something mild", Genie sometimes searches
   for a mild dish at any restaurant and asks to clear the cart, instead of
   offering a milder dish from the cart's restaurant (1 of 5 real-model runs of

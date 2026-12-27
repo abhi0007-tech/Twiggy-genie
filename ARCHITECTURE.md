@@ -294,8 +294,8 @@ are in `backend/services/groups.py`; `backend/api/groups.py` only wraps them.
   orders), an MCP setup screen, payments and a rider map.
 - Preference memory beyond the saved profile, chat allergies saved after
   approval, and the last three orders' names in Genie's context.
-- Chat access to group orders and weather picks. No MCP tools were added for
-  them, so Genie cannot use either.
+- Chat access to group orders. No MCP tools were added for them, so Genie
+  cannot use them.
 - A rate limit on group join codes.
 
 ## Deployment
