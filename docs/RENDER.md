@@ -1,7 +1,7 @@
 # Render deployment
 
-Deployment steps and environment variables are in the README's
-[Deploying](../README.md#deploying) section. Both services are described in
+Deployment steps and environment variables are in the
+[Deploying](DETAILS.md#deploying) section. Both services are described in
 [`render.yaml`](../render.yaml).
 
 To check a deployed backend from the repository root:
