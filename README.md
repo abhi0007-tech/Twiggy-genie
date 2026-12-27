@@ -1,6 +1,16 @@
 # Twiggy-genie
 An MCP-powered AI food ordering platform enabling conversational food discovery, personalized recommendations, secure checkout, and order tracking with dietary, allergen, and budget guardrails.
 
+## Overview
+
+Twiggy Genie lets you order food by chatting. Its three parts:
+- **Commerce backend** (FastAPI, Neon PostgreSQL): restaurants, menus, cart, checkout and a simulated order lifecycle, with diet, allergen and budget rules enforced in code.
+- **MCP server** at `/mcp`: 15 typed tools; no order is placed without a valid, unexpired confirmation id from a preview.
+- **Genie**, a LangGraph agent with a React web app: streaming chat with a visible tool trace, an approval card, live tracking.
+
+Live: app <https://twiggy-genie-web-ufs9.onrender.com>, backend <https://twiggy-genie-l87v.onrender.com>, MCP `https://twiggy-genie-l87v.onrender.com/mcp`.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [How to sign in](#how-to-sign-in), [Quick start for graders](#quick-start-for-graders) and [Feature status](#feature-status).
+
 ## Feature status
 
 Tests named here are in `backend/tests/`. Agent tests use a scripted fake model;
@@ -52,6 +62,49 @@ address in the city, and the token lasts seven days. Send it as
 values and a PowerShell example are under "Getting a test token from the live
 URL" below. Each request creates a new user that stays in the database.
 
+## Quick start for graders
+
+**1. Get a test token.** Each call creates a new user with that profile and an
+address in the city; the token lasts seven days.
+
+```bash
+curl -X POST https://twiggy-genie-l87v.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+```
+
+It returns `{"token": "..."}`. `diet` is `veg`, `eggetarian`, `nonveg` or `jain`;
+`city` is Bengaluru, Mumbai, Delhi, Hyderabad, Pune or Chennai.
+
+**2. Connect an MCP client** to `https://twiggy-genie-l87v.onrender.com/mcp`
+(Streamable HTTP) with the header `Authorization: Bearer <token>`.
+
+- MCP Inspector: run `npx @modelcontextprotocol/inspector`, set Transport Type to
+  Streamable HTTP, the URL above, Connection Type to Via Proxy, and under
+  Authentication the header `Authorization` with the value `Bearer <token>`.
+- Claude Code:
+
+  ```bash
+  claude mcp add --transport http twiggy https://twiggy-genie-l87v.onrender.com/mcp \
+    --header "Authorization: Bearer <token>"
+  ```
+
+**3. The eight required tools:** `search_restaurants`, `get_menu`, `add_to_cart`,
+`view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`
+(examples under "The eight required MCP tools" below).
+
+**4. The order flow:** `search_restaurants` → `get_menu` → `add_to_cart` →
+`view_cart` → `preview_order` (returns a five-minute `confirmation_id` and any
+`warning_codes`) → `place_order` with that `confirmation_id` and the warnings in
+`acknowledged_warnings` → `track_order` → `cancel_order` (allowed while PLACED,
+ACCEPTED or PREPARING).
+
+---
+
+> **Build log.** Everything below is the dated build log, kept as it was
+> written, day labels included. Where it differs from the sections above, the
+> sections above are current.
+
 ## Day 1: project foundation
 
 The current implementation includes FastAPI health, authentication, profile,
@@ -65,7 +118,7 @@ agent, with the approval flow and the eval runner. The chat UI, the approval
 buttons and cart REST endpoints for the live cart are Day 5 work.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for module roles and what is not built.
 
-**LLM selection: DEFERRED to Day 4.** This supersedes the plan's original Day 1
+**LLM selection: DEFERRED to Day 4 (at the time).** This supersedes the plan's original Day 1
 model-selection schedule. No LLM key is needed for Day 1 checks or Day 2 setup.
 
 ## Prerequisites
@@ -84,7 +137,7 @@ Set-Location twiggy-genie
 
 The importer, Render preparation, cart MCP, previews and placement are in local Git
 history. Simulator/order-tool changes remain uncommitted; publication still requires
-approval. Current public HTTP/MCP results are recorded in the Day 2 review below
+approval (at the time). Current public HTTP/MCP results are recorded in the Day 2 review below
 and do not verify the new local order tools.
 
 ## Backend
@@ -126,7 +179,7 @@ environment-variable names, dashboard steps and the live smoke script.
 | --- | --- |
 | `DATABASE_URL` | Set your Neon PostgreSQL connection URL for database access or the opt-in live test. Required at production startup; optional for development health-only use. |
 | `JWT_SECRET` | Set a private random secret of at least 32 UTF-8 bytes for auth. Required at production startup; optional only for development health-only use. |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4. |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | Leave blank; selection is DEFERRED to Day 4 (at the time; the agent now needs them, see `.env.example`). |
 | `MCP_SERVER_URL`, `MCP_ALLOWED_HOSTS`, `MCP_ALLOWED_ORIGINS` | Keep local defaults for local use. For hosting, set the public MCP URL and explicitly allow its Host and permitted browser origins. |
 | `FRONTEND_URL`, `APP_ENV` | Keep the local defaults unless changing the frontend URL or application environment. |
 | `CHECK_OPENING_HOURS` | Defaults to `false`. Set `true` to additionally enforce restaurant hours in Indian local time. A false catalogue `is_open` flag always closes a restaurant. |
@@ -1736,7 +1789,7 @@ separate from local runtime verification.
   above provides a reproducible fallback while that commit remains accessible;
   the current local dataset and Neon connection work.
 - No database, migration or installed-dependency failure blocks starting local
-  Day 2 backend work. LLM selection remains DEFERRED to Day 4 and is not a Day 2
+  Day 2 backend work. LLM selection remains DEFERRED to Day 4 (at the time) and is not a Day 2
   blocker.
 
 ## Day 2 review: 22 December 2026
@@ -1746,10 +1799,10 @@ It covers the current local working tree, including the pending Render
 preparation. Older per-step test totals above are historical; this review's
 current result is **488 passed**, with warnings treated as errors and no skips.
 
-**Live backend URL:** <https://twiggy-genie-o360.onrender.com>
+**Live backend URL (at the time):** <https://twiggy-genie-o360.onrender.com>
 The user supplied this URL after deploying. The latest public smoke passes
 health, eval-token creation, MCP tool listing and search with five results.
-These checks do not establish that all pending local Render changes are deployed.
+These checks do not establish that all pending local Render changes are deployed (at the time).
 
 | Check | Result | Evidence from this review |
 | --- | --- | --- |
@@ -1783,11 +1836,11 @@ review and remain **NOT VERIFIED for this review**.
 - The public service and MCP smoke now pass. The earlier Host rejection is
   resolved in the tested flow and no longer blocks public MCP access. Keep
   `MCP_ALLOWED_HOSTS` restricted to `["twiggy-genie-o360.onrender.com"]` and
-  `MCP_SERVER_URL` set to `https://twiggy-genie-o360.onrender.com/mcp`.
-  Publishing the remaining prepared files still requires approval.
+  `MCP_SERVER_URL` set to `https://twiggy-genie-o360.onrender.com/mcp` (at the time).
+  Publishing the remaining prepared files still requires approval (at the time).
 - Cart, checkout, orders, simulator and the remaining MCP tools are planned
   Day 3 implementation work, not features completed by this review.
-- LLM selection remains **DEFERRED to Day 4** and does not block Day 3.
+- LLM selection remains **DEFERRED to Day 4** (at the time) and does not block Day 3.
 
 See [Render setup](docs/RENDER.md) for deployment steps. The live smoke command
 actually run against the supplied URL was:
@@ -1911,10 +1964,10 @@ the plan's codes. Also, `add_to_cart` returns `budget_limit` exactly as sent
 
 ### Blocking Day 4
 
-- **The LLM is not chosen and there is no API key.** The agent can't be built or
+- **The LLM is not chosen and there is no API key (at the time).** The agent can't be built or
   evaluated until a provider, a model and a key are set (`LLM_PROVIDER`,
   `LLM_MODEL`, `LLM_API_KEY`, locally and on Render).
-- **The Day 3 code isn't deployed.** Push, deploy, then run
+- **The Day 3 code isn't deployed (at the time).** Push, deploy, then run
   `scripts/smoke_live.py https://twiggy-genie-o360.onrender.com` (check 10).
 
 Not blocking, but worth deciding before the agent relies on them:
@@ -1924,7 +1977,7 @@ Not blocking, but worth deciding before the agent relies on them:
   fixture serializes sessions inside one rollback transaction.
 - The trusted approval code (Confirm button, exact "yes", application-only
   `clear_cart` and `cancel_order`), and cart REST endpoints for the live cart UI,
-  are planned Day 4 and Day 5 work, not done yet.
+  are planned Day 4 and Day 5 work, not done yet (at the time).
 
 ## Day 4 review: 23 December 2026
 
